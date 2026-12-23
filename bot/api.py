@@ -1,0 +1,64 @@
+"""Клиент общего API: сайт и бот получают одинаковые ответы."""
+
+import httpx
+
+from core.models import (
+    ChatResponse, MatchResponse, PitchReviewResponse, PostAnalysis, Profile, Program,
+    RecommendationResponse, ReviewResponse, SkillsResponse,
+)
+
+
+class ApiError(Exception):
+    """API недоступен или вернул ошибку."""
+
+
+class ApiClient:
+    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        # trust_env=False: системный прокси не должен перехватывать запросы к localhost.
+        self._http = httpx.AsyncClient(base_url=base_url, timeout=45, transport=transport, trust_env=False)
+        self._programs: dict[str, Program] = {}
+
+    async def close(self) -> None:
+        await self._http.aclose()
+
+    async def _request(self, method: str, path: str, **kwargs):
+        try:
+            response = await self._http.request(method, f"/api{path}", **kwargs)
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            # Только тип ошибки: тело запроса может содержать идею студента.
+            raise ApiError(f"{path}: {type(error).__name__}") from None
+
+    async def programs(self) -> dict[str, Program]:
+        if not self._programs:
+            self._programs = {row["id"]: Program.model_validate(row) for row in await self._request("GET", "/programs")}
+        return self._programs
+
+    async def recommend(self, profile: Profile) -> RecommendationResponse:
+        return RecommendationResponse.model_validate(await self._request("POST", "/recommendations", json=profile.model_dump()))
+
+    async def ask(self, question: str, profile: Profile | None) -> ChatResponse:
+        body = {"question": question, "profile": profile.model_dump() if profile else None}
+        return ChatResponse.model_validate(await self._request("POST", "/chat", json=body))
+
+    async def review_idea(self, text: str) -> ReviewResponse:
+        return ReviewResponse.model_validate(await self._request("POST", "/review/idea", json={"text": text}))
+
+    async def review_pitch(self, pitch: bytes | str, target: str) -> PitchReviewResponse:
+        is_pdf = isinstance(pitch, bytes)
+        return PitchReviewResponse.model_validate(await self._request(
+            "POST", "/review/pitch", params={"target": target},
+            content=pitch if is_pdf else pitch.encode(),
+            headers={"Content-Type": "application/pdf" if is_pdf else "text/plain; charset=utf-8"},
+        ))
+
+    async def extract_skills(self, text: str) -> SkillsResponse:
+        return SkillsResponse.model_validate(await self._request("POST", "/experts/skills", json={"text": text}))
+
+    async def match_experts(self, text: str, profile: Profile | None) -> MatchResponse:
+        body = {"text": text, "profile": profile.model_dump() if profile else None}
+        return MatchResponse.model_validate(await self._request("POST", "/experts/match", json=body))
+
+    async def analyze_post(self, text: str) -> PostAnalysis:
+        return PostAnalysis.model_validate(await self._request("POST", "/posts/analyze", json={"text": text}))

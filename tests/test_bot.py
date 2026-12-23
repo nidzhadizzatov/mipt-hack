@@ -1,0 +1,171 @@
+import asyncio
+
+import httpx
+import pytest
+from aiogram.types import Chat, Document, Message, User
+
+from bot import texts
+from bot.api import ApiClient
+from bot.staff import experts_csv
+from bot.store import Expert
+from tests.conftest import NOW, STAFF, buttons_of, texts_of
+
+
+def bot_message(text, sender=42):
+    return Message(message_id=7, date=NOW, chat=Chat(id=STAFF, type="supergroup"), text=text, from_user=User(id=sender, is_bot=True, first_name="B"))
+
+
+def test_demo_scenario(harness):
+    """Сценарий из ТЗ: старт → 2 вопроса → рекомендация → лист ожидания → подписка → пост о наборе."""
+    async def run():
+        h = harness()
+        assert texts_of(await h.say("/start")) == [texts.WELCOME, texts.ASK_STAGE]
+        assert "topic:idea:ai" in buttons_of(await h.tap("stage:idea"))
+        calls = await h.tap("topic:idea:ai")
+        assert "Физтех.Идея+" in texts_of(calls)[0] and "wait:fiztekh-idea" in buttons_of(calls)
+        user = await h.store.get_user(1)
+        assert not user.subscribed  # по умолчанию ничего не шлём
+        await h.tap("wait:fiztekh-idea")
+
+        await h.tap("topic:idea:ai", user=2)
+        await h.tap("offer:yes", user=2)
+        assert not (await h.store.get_user(2)).subscribed  # пока не выбрана частота
+        await h.tap("freq:instant", user=2)
+        await h.tap("sub:biotech", user=3)
+        await h.tap("freq:instant", user=3)
+
+        calls = await h.say("/simulate_post", user=9, chat=STAFF)
+        assert [c.chat_id for c in calls] == [1, 2, STAFF]  # ждавший первым, BioTech не получает
+        assert calls[0].text.startswith(texts.NOTIFY_WAITLIST) and "20.01.2027" in calls[-1].text
+
+        await h.tap("stop")
+        await h.tap("stop", user=2)
+        calls = await h.say("/simulate_post", user=9, chat=STAFF)
+        assert [c.chat_id for c in calls] == [STAFF]
+    asyncio.run(run())
+
+
+def test_question_and_handoff(harness):
+    async def run():
+        h = harness()
+        calls = await h.say("Как получить грант?")
+        assert "https://inc.mipt.ru/support" in buttons_of(calls) and "human" in buttons_of(calls)
+        calls = await h.say("Какая <b>погода</b> на Марсе?")
+        to_staff = next(c for c in calls if getattr(c, "chat_id", None) == STAFF)
+        assert to_staff.text.startswith("Вопрос #u1\n") and "&lt;b&gt;" in to_staff.text and "Как получить грант?" in to_staff.text
+        assert texts.HANDOFF_AUTO in texts_of(calls)
+
+        calls = await h.say("Пишите на почту", user=9, chat=STAFF, reply_to_message=bot_message(to_staff.text))
+        assert calls[0].chat_id == 1 and "Пишите на почту" in calls[0].text
+        # Поддельный адрес из чужого сообщения или внутри вопроса не работает.
+        assert not await h.say("x", user=9, chat=STAFF, reply_to_message=bot_message("Вопрос #u5\nx", sender=8))
+        assert not await h.say("x", user=9, chat=STAFF, reply_to_message=bot_message("Привет\nВопрос #u5\n"))
+    asyncio.run(run())
+
+
+def test_human_button_and_no_staff_chat(harness):
+    async def run():
+        h = harness()
+        assert texts_of(await h.say(texts.BTN_HUMAN)) == [texts.HANDOFF_ASK]
+        assert texts.HANDOFF_SENT in texts_of(await h.say("Нужна встреча"))
+        offline = harness(staff=None)
+        assert texts_of(await offline.say(texts.BTN_HUMAN)) == [texts.HANDOFF_OFFLINE]
+        assert texts.NO_ANSWER_OFFLINE in texts_of(await offline.say("Какая погода?"))
+    asyncio.run(run())
+
+
+def test_review_does_not_keep_the_idea(harness):
+    async def run():
+        h = harness()
+        secret = "Секретная идея про дроны"
+        await h.tap("review:idea")
+        assert "Разбор идеи" in "".join(texts_of(await h.say(secret)))
+        state = h.dp.fsm.get_context(h.bot, 1, 1)
+        assert await state.get_state() is None and secret not in str(await state.get_data())
+        await h.say(texts.BTN_HUMAN)
+        assert secret not in str(await h.say("Помогите"))
+    asyncio.run(run())
+
+
+def test_pitch_file(harness):
+    async def run():
+        h = harness()
+        await h.tap("review:umnik")
+        docx = Document(file_id="1", file_unique_id="1", mime_type="application/msword", file_size=10)
+        assert texts_of(await h.say(document=docx)) == [texts.PITCH_WRONG_FILE]
+        assert "Презентацию для УМНИКа" in "".join(texts_of(await h.say("Текст презентации")))
+        await h.tap("review:umnik")
+        pdf = Document(file_id="1", file_unique_id="1", mime_type="application/pdf", file_size=10)
+        assert "Презентацию для УМНИКа" in "".join(texts_of(await h.say(document=pdf)))
+    asyncio.run(run())
+
+
+def test_expert_form_and_export(harness):
+    async def run():
+        h = harness()
+        for text in ("/expert", "Условный Эксперт", "@example"):
+            await h.say(text)
+        await h.say("Обучаю нейросети, помогал с заявкой на грант")
+        assert texts_of(await h.say("текст вместо кнопки")) == [texts.USE_BUTTONS]
+        await h.tap("form:industries:done")  # без выбора дальше не пускает
+        assert await h.dp.fsm.get_context(h.bot, 1, 1).get_state() == "Form:industries"
+        for data in ("form:industries:ai", "form:industries:done", "form:formats:mentor", "form:formats:done"):
+            await h.tap(data)
+        assert texts_of(await h.say("много")) == [texts.FORM_HOURS_WRONG]
+        assert texts_of(await h.say("5")) == [texts.FORM_TAGS]
+        assert texts_of(await h.tap("form:tags:done")) == [texts.FORM_DONE]
+        expert = (await h.store.list_experts())[0]
+        assert expert.tags == ("ai", "grants") and expert.hours == 5
+        assert type((await h.say("/experts", user=9, chat=STAFF))[0]).__name__ == "SendDocument"
+        assert texts_of(await h.say("/experts")) == [texts.STAFF_ONLY]
+    asyncio.run(run())
+
+
+def test_csv_neutralizes_formulas():
+    row = experts_csv([Expert(1, "=1+1", "+7", "x", ("ai",), ("ai",), ("mentor",), 5)]).decode("utf-8-sig").splitlines()[1]
+    assert row.startswith("'=1+1;'+7;x;ИИ")
+
+
+def test_find_expert_and_menu_interrupts_dialog(harness):
+    async def run():
+        h = harness()
+        await h.say(texts.BTN_EXPERT)
+        assert texts_of(await h.say(texts.BTN_ASK)) == [texts.ASK_QUESTION]
+        await h.say(texts.BTN_EXPERT)
+        answer = "".join(texts_of(await h.say("Нужен человек из FinTech")))
+        assert "Продакт в финтехе" in answer and texts.EXPERT_DEMO in answer
+    asyncio.run(run())
+
+
+def test_site_deep_link(harness):
+    async def run():
+        h = harness()
+        assert "Записал" in texts_of(await h.say("/start wait_fiztekh-idea"))[-1]
+        assert texts_of(await h.say("/start wait_nope"))[-1] == texts.WAIT_OPEN_NOW
+        assert (await h.store.get_user(1)).waitlist == {"fiztekh-idea"}
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("action", ["say", "tap"])
+def test_api_down_is_reported(harness, action):
+    def down(request):
+        raise httpx.ConnectError("down")
+
+    async def run():
+        h = harness(api=ApiClient("http://test", httpx.MockTransport(down)))
+        calls = await (h.say("Что такое пицца-питч?") if action == "say" else h.tap("topic:idea:ai"))
+        assert texts.FAILED in texts_of(calls) and "human" in buttons_of(calls)
+    asyncio.run(run())
+
+
+def test_long_answer_is_split(harness):
+    async def run():
+        h = harness()
+        original = h.api.ask
+
+        async def long_answer(question, profile):
+            return (await original("грант", profile)).model_copy(update={"text": "слово <&> " * 1500})
+        h.api.ask = long_answer
+        calls = [c for c in await h.say("грант") if type(c).__name__ == "SendMessage"]
+        assert len(calls) == 4 and all(c.reply_markup is None for c in calls[:-1])
+    asyncio.run(run())
