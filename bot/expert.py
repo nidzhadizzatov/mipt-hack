@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import texts, ui
 from bot.api import ApiClient, ApiError
-from bot.store import Expert, Store
+from core.store import Expert, Store
 from core.taxonomy import INDUSTRIES, TOPICS
 
 router = Router(name="expert")
@@ -30,21 +30,23 @@ class Form(StatesGroup):
 OPTIONS = {"industries": {k: TOPICS[k] for k in INDUSTRIES}, "formats": texts.FORMATS, "tags": TOPICS}
 TITLES = {"industries": texts.FORM_INDUSTRIES, "formats": texts.FORM_FORMATS, "tags": texts.FORM_TAGS}
 
+CANCEL = ui.cancel_keyboard("Form")
+
 
 def picker(field: str, selected: list[str]):
     label = texts.CONFIRM if field == "tags" else texts.NEXT
-    return ui.rows(*ui.toggles(f"form:{field}", OPTIONS[field], selected), [ui.button(label, f"form:{field}:done")])
+    return ui.rows(*ui.toggles(f"form:{field}", OPTIONS[field], selected), [ui.button(label, f"form:{field}:done")], *CANCEL.inline_keyboard)
 
 
 @router.message(Command("expert"))
 async def begin(message: Message, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(Form.name)
-    await message.answer(texts.FORM_START)
+    await message.answer(texts.FORM_START, reply_markup=CANCEL)
 
 
 @router.message(StateFilter(Form.name, Form.contact, Form.skills), F.text, ~F.text.startswith("/"))
-async def text_field(message: Message, state: FSMContext) -> None:
+async def text_field(message: Message, state: FSMContext, api: ApiClient) -> None:
     field = (await state.get_state()).split(":")[1]
     limit = 2000 if field == "skills" else 200
     if len(message.text) > limit:
@@ -53,10 +55,15 @@ async def text_field(message: Message, state: FSMContext) -> None:
     await state.update_data({field: message.text.strip()})
     if field == "name":
         await state.set_state(Form.contact)
-        await message.answer(texts.FORM_CONTACT)
+        await message.answer(texts.FORM_CONTACT, reply_markup=CANCEL)
     elif field == "contact":
         await state.set_state(Form.skills)
-        await message.answer(texts.FORM_SKILLS)
+        try:
+            service = await api.ai_service()
+        except ApiError:
+            service = None  # модель недоступна, темы эксперт отметит сам
+        notice = f"\n\n{texts.FORM_SKILLS_AI.format(service=service)}" if service else ""
+        await message.answer(texts.FORM_SKILLS + notice, reply_markup=CANCEL)
     else:
         await state.set_state(Form.industries)
         await message.answer(texts.FORM_INDUSTRIES, reply_markup=picker("industries", []))
@@ -106,7 +113,7 @@ async def pick(callback: CallbackQuery, state: FSMContext, store: Store) -> None
         await ui.edit(callback, texts.FORM_FORMATS, picker("formats", []))
     elif field == "formats":
         await state.set_state(Form.hours)
-        await ui.edit(callback, texts.FORM_HOURS)
+        await ui.edit(callback, texts.FORM_HOURS, CANCEL)
     else:
         await store.save_expert(Expert(
             user_id=callback.from_user.id, name=data["name"], contact=data["contact"], skills=data["skills"], hours=data["hours"],

@@ -1,30 +1,39 @@
-"""Служебный чат ОСП: ответы студентам, выгрузка экспертов, тестовый пост."""
+"""Служебный чат ОСП: ответы студентам, база знаний, эксперты, рассылка новостей."""
 
 import csv
+import datetime as dt
 import io
 from html import escape
 
 from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
-from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
+from aiogram.exceptions import TelegramForbiddenError
 from aiogram.filters import BaseFilter, Command, CommandObject
-from aiogram.types import BufferedInputFile, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot import texts, ui
 from bot.api import ApiClient
-from bot.handoff import Handoff, student_id
-from bot.store import Expert, Store
-from core.reminders import plan_delivery
+from bot.delivery import MOSCOW, POST_LIMIT, Publisher, post_summary
+from bot.handoff import Handoff, student_id, student_question
+from core import live
+from core.demo import keyword_tags
+from core.matching import rank
+from core.store import Expert, Store
 from core.taxonomy import TOPICS
+
+ANSWERS_SHOWN = 10
+MATCHES_SHOWN = 3
 
 
 class StaffChat(BaseFilter):
-    async def __call__(self, message: Message, handoff: Handoff) -> bool:
-        return handoff.enabled and message.chat.id == handoff.staff_chat_id
+    async def __call__(self, event: Message | CallbackQuery, handoff: Handoff) -> bool:
+        message = event.message if isinstance(event, CallbackQuery) else event
+        return handoff.enabled and message is not None and message.chat.id == handoff.staff_chat_id
 
 
 router = Router(name="staff")
 router.message.filter(StaffChat())
+router.callback_query.filter(StaffChat())
 public = Router(name="staff-public")
 
 
@@ -44,8 +53,9 @@ def experts_csv(experts: list[Expert]) -> bytes:
 
 
 @public.message(Command("id"))
-async def chat_id(message: Message) -> None:
-    await message.answer(f"<code>{message.chat.id}</code>")
+async def chat_id(message: Message, handoff: Handoff) -> None:
+    text = texts.CHAT_ID_STAFF if message.chat.id == handoff.staff_chat_id else texts.CHAT_ID
+    await message.answer(text.format(id=message.chat.id))
 
 
 @router.message(Command("admin"))
@@ -62,44 +72,78 @@ async def export_experts(message: Message, store: Store) -> None:
     await message.answer_document(BufferedInputFile(experts_csv(experts), "experts.csv"))
 
 
+@router.message(Command("match"))
+async def match_real_expert(message: Message, command: CommandObject, store: Store, publisher: Publisher) -> None:
+    """Подбор по настоящим анкетам. Считается здесь, без ИИ: имена и контакты никуда не уходят."""
+    task = (command.args or "").strip()
+    if not task:
+        await message.answer(texts.MATCH_EMPTY)
+        return
+    found = rank(task, keyword_tags(task), None, await store.list_experts(), publisher.model)[:MATCHES_SHOWN]
+    if not found:
+        await message.answer(texts.MATCH_NONE)
+        return
+    blocks = [texts.MATCH_EXPERT.format(
+        name=escape(e.name), contact=escape(e.contact), skills=escape(ui.shorten(e.skills, 300)),
+        formats=", ".join(texts.FORMATS[f] for f in e.formats), hours=e.hours) for _, e in found]
+    await message.answer("\n\n".join([texts.MATCH_TITLE, *blocks]))
+
+
+def post_text(message: Message) -> str:
+    """Текст поста вместе с адресами, спрятанными под словами: иначе студент потеряет ссылку на регистрацию."""
+    text = (message.text or message.caption or "").strip()
+    links = [e.url for e in message.entities or message.caption_entities or [] if e.type == "text_link" and e.url]
+    return "\n".join([text, *dict.fromkeys(links)]) if text else ""
+
+
 @router.message(Command("simulate_post"))
-async def simulate_post(message: Message, command: CommandObject, bot: Bot, api: ApiClient, store: Store) -> None:
-    text = command.args or texts.SAMPLE_POST
-    analysis = await api.analyze_post(text)
-    plan = plan_delivery(analysis, await store.list_users())
-    failed = 0
-    # Лист ожидания получает сообщение первым.
-    for title, recipients in ((texts.NOTIFY_WAITLIST, plan.waitlist), (texts.NOTIFY_TOPIC, plan.instant)):
-        for user_id in recipients:
-            try:
-                await bot.send_message(user_id, f"{title}\n\n{escape(text[:3500])}", reply_markup=ui.rows([ui.button(texts.REMINDERS_STOP, "stop")]))
-            except TelegramAPIError:
-                failed += 1
+async def simulate_post(message: Message, command: CommandObject, api: ApiClient, store: Store, publisher: Publisher) -> None:
+    text = (command.args or texts.SAMPLE_POST)[:POST_LIMIT]
+    post = await store.add_post(text, await api.analyze_post(text))
+    await store.claim_post(post.id)
+    plan = await publisher.plan(post, manual=False)
+    failed = await publisher.deliver(post, plan, test=True)
+    await message.answer(post_summary(texts.POST_TEST, post, plan) + (f"\nНе доставлено: {failed}" if failed else ""))
 
-    def who(ids: list[int]) -> str:
-        return f"{len(ids)}" + (f" ({', '.join(f'#u{i}' for i in ids[:20])})" if ids else "")
 
-    topics = ", ".join(TOPICS[t] for t in analysis.tags.topics) or "не определены"
-    dates = ", ".join(f"{'дедлайн' if e.kind == 'deadline' else 'событие'} {e.date:%d.%m.%Y}" for e in analysis.events) or "нет"
-    lines = [
-        "<b>Тестовый пост</b>",
-        f"Темы: {topics}",
-        f"Даты: {dates}",
-        "",
-        f"Лист ожидания, получили первыми: {who(plan.waitlist)}",
-        f"Подписчики «Сразу»: {who(plan.instant)}",
-        f"Попадёт в недельный дайджест: {who(plan.weekly)}",
-        f"Напомнить за 3 дня до дедлайна: {who(plan.deadline)}",
-    ]
-    if failed:
-        lines.append(f"Не доставлено: {failed}")
-    if analysis.demo:
-        lines += ["", texts.DEMO]
-    await message.answer("\n".join(lines))
+@router.message(Command("post"))
+async def preview_post(message: Message, command: CommandObject, api: ApiClient, store: Store, publisher: Publisher) -> None:
+    text = post_text(message)
+    text = text[text.index(command.args):] if command.args else post_text(message.reply_to_message) if message.reply_to_message else ""
+    if not text:
+        await message.answer(texts.POST_EMPTY)
+        return
+    if len(text) > POST_LIMIT:
+        await message.answer(texts.TOO_LONG.format(limit=POST_LIMIT))
+        return
+    post = await store.add_post(text, await api.analyze_post(text))
+    plan = await publisher.plan(post, manual=True)
+    body = post_summary(texts.POST_PREVIEW, post, plan)
+    if not plan.total:
+        await message.answer(f"{body}\n\n{texts.POST_NOBODY}")
+        return
+    await message.answer(body, reply_markup=ui.rows([ui.button(texts.POST_SEND, f"post:send:{post.id}"), ui.button(texts.POST_CANCEL, f"post:cancel:{post.id}")]))
+
+
+@router.callback_query(F.data.startswith("post:"))
+async def confirm_post(callback: CallbackQuery, store: Store, publisher: Publisher) -> None:
+    _, action, post_id = callback.data.split(":")
+    if not await store.claim_post(int(post_id)):
+        await callback.answer(texts.POST_ALREADY)
+        return
+    if action != "send":
+        await callback.answer()
+        await ui.edit(callback, texts.CANCELLED)
+        return
+    await callback.answer(texts.POST_SENDING)
+    post = (await store.get_posts([int(post_id)]))[int(post_id)]
+    plan = await publisher.plan(post, manual=True)  # с момента показа подписки могли измениться
+    failed = await publisher.deliver(post, plan)
+    await ui.edit(callback, post_summary(texts.POST_SENT, post, plan) + (f"\nНе доставлено: {failed}" if failed else ""))
 
 
 @router.message(F.reply_to_message)
-async def reply_to_student(message: Message, bot: Bot) -> None:
+async def reply_to_student(message: Message, bot: Bot, store: Store) -> None:
     question = message.reply_to_message
     # Адрес берём только из сообщений самого бота, иначе его можно подделать.
     target = student_id(question.text) if question.from_user and question.from_user.id == bot.id else None
@@ -114,9 +158,47 @@ async def reply_to_student(message: Message, bot: Bot) -> None:
     except TelegramForbiddenError:
         await message.reply(texts.REPLY_FAILED)
         return
-    await message.reply(texts.REPLY_SENT)
+    pair = student_question(question.text), (message.text or "").strip()
+    if not all(pair):  # фото или файл в базу знаний не положить
+        await message.reply(texts.REPLY_SENT)
+        return
+    answer_id = await store.add_answer(*pair, dt.datetime.now(MOSCOW).date())
+    await message.reply(f"{texts.REPLY_SENT}\n\n{texts.ANSWER_OFFER}", reply_markup=ui.rows([ui.button(texts.ANSWER_ADD, f"answer:add:{answer_id}")]))
 
 
-@public.message(Command("admin", "experts", "simulate_post"))
+# --- База знаний навигатора ---
+@router.callback_query(F.data.startswith("answer:"))
+async def change_answer(callback: CallbackQuery, store: Store) -> None:
+    _, action, value = callback.data.split(":")
+    answer_id = int(value)
+    if action == "add":
+        if not await store.approve_answer(answer_id):
+            await callback.answer(texts.ANSWER_GONE, show_alert=True)
+            return
+        await ui.edit(callback, texts.ANSWER_ADDED, ui.rows([ui.button(texts.ANSWER_REMOVE, f"answer:remove:{answer_id}")]))
+    else:
+        await store.delete_answer(answer_id)
+        await ui.edit(callback, *(await answers_view(store) if action == "drop" else (texts.ANSWER_REMOVED, None)))
+    await live.refresh(store)
+    await callback.answer()
+
+
+async def answers_view(store: Store) -> tuple[str, InlineKeyboardMarkup | None]:
+    answers = await store.list_answers()
+    if not answers:
+        return texts.ANSWERS_EMPTY, None
+    shown = answers[:ANSWERS_SHOWN]
+    blocks = [f"<b>{i}. {escape(ui.shorten(a.question, 120))}</b>\n{escape(ui.shorten(a.answer, 200))}" for i, a in enumerate(shown, 1)]
+    title = texts.ANSWERS_TITLE.format(total=len(answers))
+    return "\n\n".join([title, *blocks]), ui.rows(*ui.grid([ui.button(f"{texts.ANSWER_REMOVE} {i}", f"answer:drop:{a.id}") for i, a in enumerate(shown, 1)]))
+
+
+@router.message(Command("answers"))
+async def list_answers(message: Message, store: Store) -> None:
+    text, markup = await answers_view(store)
+    await message.answer(text, reply_markup=markup)
+
+
+@public.message(Command("admin", "answers", "experts", "match", "post", "simulate_post"))
 async def staff_only(message: Message) -> None:
     await message.answer(texts.STAFF_ONLY)

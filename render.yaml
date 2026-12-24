@@ -1,0 +1,18 @@
+# Бесплатный хостинг: render.com → New → Blueprint → этот репозиторий. Подробности в docs/deploy.md
+services:
+  - type: web
+    name: osp-navigator
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/health
+    envVars:
+      - {key: APP, value: backend.hosted}
+      - {key: FORWARDED_ALLOW_IPS, value: "*"}  # адрес посетителя за прокси Render, нужен для лимита запросов
+      # Эти значения Render спросит при создании. В репозиторий их не пишем.
+      - {key: DATABASE_URL, sync: false}
+      - {key: BOT_TOKEN, sync: false}
+      - {key: BOT_USERNAME, sync: false}
+      - {key: STAFF_CHAT_ID, sync: false}
+      - {key: LLM_API_KEY, sync: false}
+      - {key: DATA_KEY, sync: false}

@@ -24,7 +24,7 @@ _MONTHS = ("январ", "феврал", "март", "апрел", "мая", "и
 _DATE = re.compile(r"\b(\d{1,2})\s+(" + "|".join(_MONTHS) + r")[а-я]*(?:\s+(\d{4}))?", re.IGNORECASE)
 
 
-def _tags(text: str) -> list[str]:
+def keyword_tags(text: str) -> list[str]:
     return [tag for tag in TOPICS if re.search(_KEYWORDS[tag], text, re.IGNORECASE)]
 
 
@@ -38,7 +38,7 @@ class DemoReminder:
         else:
             kind = "other"
         staff = re.search(r"преподавател|сотрудник\w+ вуз|\bдпо\b", text)
-        return PostTags(topics=_tags(text), type=kind, audience="university_staff" if staff else "all")
+        return PostTags(topics=keyword_tags(text), type=kind, audience="university_staff" if staff else "all")
 
     def extract_deadlines(self, post: Post) -> list[Event]:
         events = []
@@ -88,15 +88,17 @@ _DEMO_EXPERTS = (
 
 class DemoExperts:
     def extract_skills(self, text: str) -> list[str]:
-        return _tags(text)
+        return keyword_tags(text)
 
     def match_experts(self, task_text: str, profile: Profile | None) -> list[ExpertMatch]:
-        wanted = set(_tags(task_text))
+        asked = set(keyword_tags(task_text))
+        wanted = set(asked)
         if profile and profile.topic != "other":
             wanted.add(profile.topic)
-        found = []
+        found, direct = [], {}  # сначала те, кто подходит под саму просьбу, а не только под сферу проекта
         for i, (expert_id, role, tags) in enumerate(_DEMO_EXPERTS, 1):
             if common := wanted & tags:
+                direct[expert_id] = len(asked & tags)
                 labels = ", ".join(TOPICS[t] for t in TOPICS if t in common)
                 found.append(ExpertMatch(expert_id=expert_id, score=len(common) / len(wanted), reason=f"Совпали темы: {labels}", name=f"Условный эксперт {i}", role=role))
-        return sorted(found, key=lambda m: -m.score)[:3]
+        return sorted(found, key=lambda m: (-direct[m.expert_id], -m.score))[:3]

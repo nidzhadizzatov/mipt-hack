@@ -8,7 +8,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     response = await fetch(`/api${path}`, {
       ...options,
       headers: { 'Content-Type': 'application/json', ...options?.headers },
-      signal: AbortSignal.timeout(16000),
+      signal: AbortSignal.timeout(35000),
     });
   } catch {
     throw new ApiError('Не удалось связаться с сервисом. Проверьте соединение и попробуйте ещё раз.');

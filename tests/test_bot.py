@@ -2,12 +2,13 @@ import asyncio
 
 import httpx
 import pytest
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Chat, Document, Message, User
 
 from bot import texts
 from bot.api import ApiClient
 from bot.staff import experts_csv
-from bot.store import Expert
+from core.store import Expert
 from tests.conftest import NOW, STAFF, buttons_of, texts_of
 
 
@@ -36,7 +37,7 @@ def test_demo_scenario(harness):
 
         calls = await h.say("/simulate_post", user=9, chat=STAFF)
         assert [c.chat_id for c in calls] == [1, 2, STAFF]  # ждавший первым, BioTech не получает
-        assert calls[0].text.startswith(texts.NOTIFY_WAITLIST) and "20.01.2027" in calls[-1].text
+        assert calls[0].text.startswith(texts.NOTIFY["waitlist"]) and "20.01.2027" in calls[-1].text
 
         await h.tap("stop")
         await h.tap("stop", user=2)
@@ -141,8 +142,10 @@ def test_site_deep_link(harness):
     async def run():
         h = harness()
         assert "Записал" in texts_of(await h.say("/start wait_fiztekh-idea"))[-1]
-        assert texts_of(await h.say("/start wait_nope"))[-1] == texts.WAIT_OPEN_NOW
+        assert texts_of(await h.say("/start wait_nope"))[-1] == texts.PROGRAM_GONE
         assert (await h.store.get_user(1)).waitlist == {"fiztekh-idea"}
+        assert texts_of(await h.say("/start human"))[-1] == texts.HANDOFF_ASK
+        assert texts.HANDOFF_SENT in texts_of(await h.say("Вопрос с сайта"))
     asyncio.run(run())
 
 
@@ -168,4 +171,110 @@ def test_long_answer_is_split(harness):
         h.api.ask = long_answer
         calls = [c for c in await h.say("грант") if type(c).__name__ == "SendMessage"]
         assert len(calls) == 4 and all(c.reply_markup is None for c in calls[:-1])
+    asyncio.run(run())
+
+
+def test_catalog_cards(harness):
+    async def run():
+        h = harness()
+        programs = await h.api.programs()
+        assert buttons_of(await h.say("/programs")) == [f"program:{i}" for i in programs]
+        for program in programs.values():
+            card = next(c for c in await h.tap(f"program:{program.id}") if type(c).__name__ == "EditMessageMedia")
+            assert program.short_title.split()[0] in card.media.caption and len(card.media.caption) <= 1024
+            assert (f"wait:{program.id}" in buttons_of([card])) == (program.status == "closed")
+        assert not any(type(c).__name__ == "EditMessageMedia" for c in await h.tap("program:nope"))
+        assert texts_of(await h.say("/help")) == [texts.HELP]
+    asyncio.run(run())
+
+
+def test_bot_profile_fits_telegram_limits():
+    assert len(texts.ABOUT) <= 512 and len(texts.ABOUT_SHORT) <= 120
+
+
+def test_cancel_button_only_stops_its_own_dialog(harness):
+    async def run():
+        h = harness()
+        state = h.dp.fsm.get_context(h.bot, 1, 1)
+        assert "cancel:Dialog:idea" in buttons_of(await h.tap("review:idea"))
+        await h.say("/expert")
+        await h.tap("cancel:Dialog:idea")  # кнопка под старым сообщением
+        assert await state.get_state() == "Form:name"
+        assert texts_of(await h.tap("cancel:Form")) == [texts.CANCELLED]
+        assert await state.get_state() is None
+    asyncio.run(run())
+
+
+def test_reminders_say_what_is_missing(harness):
+    async def run():
+        h = harness()
+        assert texts.REMINDERS_NEED_FREQUENCY in texts_of(await h.tap("sub:ai"))[0]
+        assert "Включены" in texts_of(await h.tap("freq:weekly"))[0]
+        assert texts.REMINDERS_NEED_TOPICS in texts_of(await h.tap("sub:ai"))[0]
+        await h.tap("wait:fiztekh-idea")
+        calls = await h.tap("stop:view")
+        assert texts.REMINDERS_OFF in texts_of(calls)[0] and "stop:view" not in buttons_of(calls)
+        assert not (await h.store.get_user(1)).waitlist
+    asyncio.run(run())
+
+
+def test_one_person_can_check_everything(harness):
+    """Служебный чат — личный чат с ботом: подписка, рассылка и ответ на вопрос в одном окне."""
+    async def run():
+        h = harness(staff=1)
+        assert "stages" in buttons_of(await h.tap("stage:idea"))
+        assert texts_of(await h.tap("stages")) == [texts.ASK_STAGE]
+        await h.tap("sub:grants")
+        await h.tap("freq:instant")
+        calls = await h.say("/post Открыт приём заявок на грант до 20 января")
+        send = next(b for b in buttons_of(calls) if b.startswith("post:send"))
+        assert any(t.startswith(texts.NOTIFY["topic"]) for t in texts_of(await h.tap(send)))
+        await h.say(texts.BTN_HUMAN)
+        calls = await h.say("Нужна встреча")
+        question = next(t for t in texts_of(calls) if t.startswith("Вопрос #u1"))
+        answer = texts_of(await h.say("Приходите завтра", reply_to_message=bot_message(question)))
+        assert answer[0].startswith(texts.HANDOFF_REPLY) and answer[1] == texts.REPLY_SENT
+        assert "STAFF_CHAT_ID" not in texts_of(await h.say("/id"))[0]
+        assert "STAFF_CHAT_ID=2" in texts_of(await h.say("/id", user=2))[0]
+    asyncio.run(run())
+
+
+def test_recommendations_are_flipped_in_one_message(harness):
+    async def run():
+        h = harness()
+        first = await h.tap("topic:idea:ai")
+        assert "Физтех.Идея+" in texts_of(first)[0] and "offer:yes" in buttons_of(first)
+        assert not any(type(c).__name__ == "SendMessage" for c in first)
+        following = next(b for b in reversed(buttons_of(first)) if b.startswith("match:"))
+        second = await h.tap(following)
+        assert texts_of(second)[0].startswith(texts.RECOMMEND_TITLE) and texts_of(second) != texts_of(first)
+        await h.say("/cancel")
+        assert "programs" in buttons_of(await h.tap(following))  # подборка забыта, показываем карточку каталога
+    asyncio.run(run())
+
+
+def test_broken_picture_does_not_hide_the_card(harness):
+    async def run():
+        h = harness()
+        original = h.tg.make_request
+
+        async def refuse(bot, method, timeout=None):
+            if type(method).__name__ in {"SendPhoto", "EditMessageMedia"}:
+                raise TelegramBadRequest(method=method, message="wrong file")
+            return await original(bot, method, timeout)
+        h.tg.make_request = refuse
+        assert texts_of(await h.say("/start")) == [texts.WELCOME, texts.ASK_STAGE]
+        assert "Физтех.Идея+" in texts_of(await h.tap("program:fiztekh-idea"))[0]
+    asyncio.run(run())
+
+
+def test_expert_for_the_request_comes_first(harness):
+    async def run():
+        h = harness()
+        await h.tap("topic:idea:ai")
+        await h.say(texts.BTN_EXPERT)
+        answer = texts_of(await h.say("Проверить заявку на грант"))[0]
+        assert answer.index("Консультант по заявкам") < answer.index("Ментор по ИИ")
+        await h.tap("review:idea")
+        assert "<b>Рынок</b>" in texts_of(await h.say("Идея"))[-1]
     asyncio.run(run())

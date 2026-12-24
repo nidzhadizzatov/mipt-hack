@@ -13,3 +13,5 @@ web/dist/
 *.sqlite3
 *.sqlite3-*
 .DS_Store
+# Прошлый хакатон, лежит рядом только для справки
+ysda-hack/

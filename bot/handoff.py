@@ -13,11 +13,20 @@ from core.reminders import User
 logger = logging.getLogger(__name__)
 # Адрес ответа хранится в первой строке самого сообщения, поэтому реплаи работают и после перезапуска бота.
 _ADDRESS = re.compile(r"\AВопрос #u(\d+)\n")
+HISTORY, HINT = "До этого спрашивали:", "Ответьте реплаем, и студент получит ответ."
+_QUESTION = re.compile(rf"\AВопрос #u\d+\nПрофиль: [^\n]*\n\n(.+?)(?:\n\n{HISTORY}\n.*)?\n\n{re.escape(HINT)}\Z", re.DOTALL)
+_CONTACT = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b|(?<!\w)@\w{4,}|(?<!\d)\+?\d(?:[\s()-]*\d){9,}(?!\d)")
 
 
 def student_id(text: str | None) -> int | None:
     match = _ADDRESS.match(text or "")
     return int(match[1]) if match else None
+
+
+def student_question(text: str | None) -> str | None:
+    """Только сам вопрос, без адреса и профиля. Почту, телефон и ник прячем: вопрос может попасть в базу знаний."""
+    match = _QUESTION.match(text or "")
+    return _CONTACT.sub("[контакт]", match[1]) if match else None
 
 
 class Handoff:
@@ -33,8 +42,8 @@ class Handoff:
             return False
         text = f"Вопрос #u{user.id}\nПрофиль: {ui.profile_line(user.profile)}\n\n{escape(question)}"
         if history:
-            text += "\n\n<i>До этого спрашивали:</i>\n" + "\n".join(f"• {escape(q)}" for q in history)
-        text += "\n\n<i>Ответьте реплаем, и студент получит ответ.</i>"
+            text += f"\n\n<i>{HISTORY}</i>\n" + "\n".join(f"• {escape(q)}" for q in history)
+        text += f"\n\n<i>{HINT}</i>"
         try:
             await self.bot.send_message(self.staff_chat_id, text)
         except TelegramAPIError as error:

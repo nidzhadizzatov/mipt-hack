@@ -124,6 +124,7 @@ class ExpertMatch(BaseModel):
     # Необязательны: без них бот покажет expert_id.
     name: str | None = None
     role: str | None = None
+    synthetic: bool = False  # условный эксперт: бот обязан об этом сказать
 
 
 class MatchRequest(TextRequest):

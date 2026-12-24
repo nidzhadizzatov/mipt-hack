@@ -13,7 +13,7 @@ export interface Answer {
   text: string; sources: Source[]; confidence: number;
   needs_handoff: boolean; mode: 'demo' | 'live';
 }
-export interface Config { mode: 'demo' | 'live'; telegram_url: string | null; contact_email: string }
+export interface Config { mode: 'demo' | 'live'; telegram_url: string | null; contact_email: string; ai_service: string | null }
 export const stages: { id: Stage; label: string; description: string }[] = [
   { id: 'exploring', label: 'Ищу идею', description: 'Хочу понять, с чего начать' },
   { id: 'idea', label: 'Есть идея', description: 'Хочу проверить и развить её' },

@@ -1,7 +1,7 @@
 """Сценарии студента: онбординг, вопросы, разбор, эксперты, напоминания."""
 
 from contextlib import suppress
-from html import escape
+from html import escape, unescape
 from io import BytesIO
 
 from aiogram import F, Router
@@ -15,8 +15,9 @@ from aiogram.types import CallbackQuery, Message
 from bot import texts, ui
 from bot.api import ApiClient, ApiError
 from bot.handoff import Handoff
-from bot.store import Store
-from core.models import Profile
+from core.store import Store
+from core.models import Profile, Program
+from core.reminders import User
 from core.taxonomy import TOPICS
 
 QUESTION_LIMIT = 2000
@@ -47,25 +48,43 @@ async def remove(message: Message) -> None:
 
 # --- Онбординг ---
 @menu.message(CommandStart())
-async def start(message: Message, command: CommandObject, state: FSMContext, api: ApiClient, store: Store) -> None:
+async def start(message: Message, command: CommandObject, state: FSMContext, api: ApiClient, store: Store, handoff: Handoff) -> None:
     await state.clear()
-    await message.answer(texts.WELCOME, reply_markup=ui.MENU)
+    await ui.send_card(message, ui.Card("welcome.jpg", texts.WELCOME, ui.rows()), ui.MENU)
     if (command.args or "").startswith("wait_"):  # переход с карточки программы на сайте
         await message.answer(await join_waitlist(message.chat.id, command.args.removeprefix("wait_"), api, store))
+        return
+    if command.args == "human":  # с сайта: ассистент не нашёл ответа
+        await human_menu(message, state, handoff)
         return
     await message.answer(texts.ASK_STAGE, reply_markup=ui.stage_keyboard())
 
 
-@menu.callback_query(F.data.startswith("stage:"))
-async def choose_stage(callback: CallbackQuery) -> None:
-    stage = callback.data.split(":")[1]
-    if stage in ui.STAGES:
-        await ui.edit(callback, texts.ASK_TOPIC, ui.sphere_keyboard(stage))
+@menu.message(F.text == texts.BTN_MATCH)
+async def match_menu(message: Message, state: FSMContext) -> None:
+    await state.set_state(None)
+    await message.answer(texts.ASK_STAGE, reply_markup=ui.stage_keyboard())
+
+
+@menu.callback_query(F.data == "noop")
+async def page_number(callback: CallbackQuery) -> None:
     await callback.answer()
 
 
-@menu.callback_query(F.data.startswith("topic:"))
-async def choose_topic(callback: CallbackQuery, api: ApiClient, store: Store) -> None:
+@menu.callback_query(F.data == "stages")
+async def back_to_stages(callback: CallbackQuery) -> None:
+    await ui.edit(callback, texts.ASK_STAGE, ui.stage_keyboard())
+    await callback.answer()
+
+
+@menu.callback_query(F.data.in_({f"stage:{stage}" for stage in ui.STAGES}))
+async def choose_stage(callback: CallbackQuery) -> None:
+    await ui.edit(callback, texts.ASK_TOPIC, ui.sphere_keyboard(callback.data.split(":")[1]))
+    await callback.answer()
+
+
+@menu.callback_query(F.data.in_({f"topic:{stage}:{topic}" for stage in ui.STAGES for topic in ui.SPHERES}))
+async def choose_topic(callback: CallbackQuery, state: FSMContext, api: ApiClient, store: Store) -> None:
     _, stage, topic = callback.data.split(":")
     profile = Profile(stage=stage, topic=topic)
     await callback.answer()
@@ -73,28 +92,93 @@ async def choose_topic(callback: CallbackQuery, api: ApiClient, store: Store) ->
     user.profile = profile
     await store.save_user(user)
 
-    result, programs = await api.recommend(profile), await api.programs()
-    blocks, buttons = [texts.RECOMMEND_TITLE], []
-    for match in result.matches[:2]:
-        program = programs[match.program_id]
-        blocks.append(f"<b>{escape(program.title)}</b>\n{escape(match.reason[:1200])}\n<i>{escape(program.status_label)}</i>")
-        buttons.append([ui.link(f"{program.short_title}: на сайт", program.source.url)])
-        if program.status == "closed":
-            buttons.append([ui.button(f"Ждать набор: {program.short_title}", f"wait:{program.id}")])
+    result = await api.recommend(profile)
     if not result.matches:
-        blocks = [texts.RECOMMEND_EMPTY]
-    elif result.mode == "demo":
-        blocks.append(texts.DEMO)
-    await ui.edit(callback, "\n\n".join(blocks), ui.rows(*buttons) if buttons else ui.HUMAN)
-    if not user.subscribed:
-        await callback.message.answer(texts.OFFER_REMINDERS, reply_markup=ui.rows(
-            [ui.button(texts.OFFER_YES, "offer:yes")], [ui.button(texts.OFFER_NO, "offer:no")]))
+        await ui.edit(callback, texts.RECOMMEND_EMPTY, ui.rows([ui.button(texts.PROGRAMS_ALL, "programs")]))
+        return
+    matches = [(m.program_id, m.reason) for m in result.matches[:3]]
+    await state.update_data(matches=matches, demo=result.mode == "demo")
+    await ui.show_card(callback, recommendation(matches, 0, result.mode == "demo", await api.programs(), user))
+
+
+def recommendation(matches: list[tuple[str, str]], index: int, demo: bool, programs: dict[str, Program], user: User) -> ui.Card:
+    program_id, reason = matches[index]
+    extra = [] if user.subscribed else [[ui.button(texts.OFFER_YES, "offer:yes")]]
+    return ui.program_card(
+        programs[program_id], reason, waiting=program_id in user.waitlist, pages=ui.pager("match", [m[0] for m in matches], index),
+        extra=[*extra, [ui.button(texts.RECOMMEND_AGAIN, "stages")]], title=texts.RECOMMEND_TITLE, footer=texts.DEMO if demo else "")
+
+
+@menu.callback_query(F.data.startswith("match:"))
+async def show_match(callback: CallbackQuery, state: FSMContext, api: ApiClient, store: Store) -> None:
+    program_id, data = callback.data.split(":")[1], await state.get_data()
+    matches = data.get("matches", [])
+    index = next((i for i, m in enumerate(matches) if m[0] == program_id), None)
+    if index is None:  # бот перезапускали: подборка забыта, но программу показать можем
+        await show_program(callback, api, store)
+        return
+    await callback.answer()
+    user = await store.get_user(callback.from_user.id)
+    await ui.show_card(callback, recommendation(matches, index, data["demo"], await api.programs(), user))
+
+
+# --- Каталог ---
+@menu.message(Command("programs"))
+@menu.message(F.text == texts.BTN_PROGRAMS)
+async def programs_list(message: Message, state: FSMContext, api: ApiClient) -> None:
+    await state.set_state(None)
+    await message.answer(texts.PROGRAMS_TITLE, reply_markup=ui.programs_keyboard(await api.programs()))
+
+
+@menu.callback_query(F.data == "programs")
+async def programs_button(callback: CallbackQuery, state: FSMContext, api: ApiClient) -> None:
+    await callback.answer()
+    await programs_list(callback.message, state, api)
+    if isinstance(callback.message, Message) and callback.message.photo:
+        await remove(callback.message)  # карточка сменилась списком
+
+
+@menu.callback_query(F.data.startswith("program:"))
+async def show_program(callback: CallbackQuery, api: ApiClient, store: Store) -> None:
+    programs, program_id = await api.programs(), callback.data.split(":")[1]
+    if program_id not in programs:
+        await callback.answer(texts.PROGRAM_GONE, show_alert=True)
+        return
+    await callback.answer()
+    user, ids = await store.get_user(callback.from_user.id), list(programs)
+    await ui.show_card(callback, ui.program_card(
+        programs[program_id], programs[program_id].details, waiting=program_id in user.waitlist,
+        pages=ui.pager("program", ids, ids.index(program_id)), extra=[[ui.button(texts.PROGRAMS_BACK, "programs")]]))
+
+
+@menu.message(Command("help"))
+async def show_help(message: Message) -> None:
+    await message.answer(texts.HELP, reply_markup=ui.MENU)
+
+
+# --- Личные данные ---
+@menu.message(Command("delete"))
+async def ask_delete(message: Message) -> None:
+    await message.answer(texts.DELETE_ASK, reply_markup=ui.rows([ui.button(texts.DELETE_YES, "delete:yes"), ui.button(texts.BTN_CANCEL, "delete:no")]))
+
+
+@menu.callback_query(F.data.startswith("delete:"))
+async def delete_data(callback: CallbackQuery, state: FSMContext, store: Store) -> None:
+    await callback.answer()
+    if callback.data != "delete:yes":
+        await ui.edit(callback, texts.CANCELLED)
+        return
+    await store.delete_user(callback.from_user.id)
+    await state.clear()
+    await ui.edit(callback, texts.DELETED)
 
 
 # --- M2: напоминания и лист ожидания ---
 async def join_waitlist(user_id: int, program_id: str, api: ApiClient, store: Store) -> str:
     program = (await api.programs()).get(program_id)
-    if not program or program.status != "closed":
+    if not program:
+        return texts.PROGRAM_GONE
+    if program.status != "closed":
         return texts.WAIT_OPEN_NOW
     user = await store.get_user(user_id)
     user.waitlist.add(program_id)
@@ -105,14 +189,10 @@ async def join_waitlist(user_id: int, program_id: str, api: ApiClient, store: St
 @menu.callback_query(F.data.startswith("wait:"))
 async def wait(callback: CallbackQuery, api: ApiClient, store: Store) -> None:
     text = await join_waitlist(callback.from_user.id, callback.data.split(":")[1], api, store)
-    await callback.answer()
-    await callback.message.answer(text)
-
-
-@menu.callback_query(F.data == "offer:no")
-async def decline_offer(callback: CallbackQuery) -> None:
-    await ui.edit(callback, texts.OFFER_DECLINED)
-    await callback.answer()
+    await callback.answer(unescape(text), show_alert=True)
+    if text not in {texts.WAIT_OPEN_NOW, texts.PROGRAM_GONE} and isinstance(callback.message, Message) and callback.message.reply_markup:
+        with suppress(TelegramAPIError):  # кнопка уже отмечена
+            await callback.message.edit_reply_markup(reply_markup=ui.rename(callback.message.reply_markup, callback.data, texts.PROGRAM_WAITING))
 
 
 @menu.message(F.text == texts.BTN_REMINDERS)
@@ -122,8 +202,12 @@ async def reminders(message: Message, state: FSMContext, api: ApiClient, store: 
     await message.answer(text, reply_markup=keyboard)
 
 
+def turn_off(user: User) -> None:
+    user.topics, user.frequency, user.waitlist, user.similar = set(), None, set(), False
+
+
 @menu.callback_query(F.data == "offer:yes")
-@menu.callback_query(F.data.startswith(("sub:", "freq:", "unwait:")))
+@menu.callback_query(F.data.startswith(("sub:", "freq:", "unwait:", "similar:toggle", "forget:", "stop:")))
 async def change_reminders(callback: CallbackQuery, api: ApiClient, store: Store) -> None:
     action, value = callback.data.split(":")
     user = await store.get_user(callback.from_user.id)
@@ -137,6 +221,14 @@ async def change_reminders(callback: CallbackQuery, api: ApiClient, store: Store
     elif action == "unwait":
         user.waitlist.discard(value)
         note = texts.WAIT_LEFT
+    elif action == "similar":
+        user.similar = not user.similar
+    elif action == "forget":
+        user.liked, user.disliked = set(), set()
+        note = texts.FORGOTTEN
+    elif action == "stop":
+        turn_off(user)
+        note = texts.REMINDERS_STOPPED
     await store.save_user(user)
     await ui.edit(callback, *ui.reminders_view(user, await api.programs()))
     await callback.answer(note)
@@ -145,10 +237,37 @@ async def change_reminders(callback: CallbackQuery, api: ApiClient, store: Store
 @menu.callback_query(F.data == "stop")
 async def stop_reminders(callback: CallbackQuery, store: Store) -> None:
     user = await store.get_user(callback.from_user.id)
-    user.topics, user.frequency, user.waitlist = set(), None, set()
+    turn_off(user)
     await store.save_user(user)
     await callback.answer()
     await callback.message.answer(texts.REMINDERS_STOPPED)
+
+
+@menu.callback_query(F.data.regexp(r"^(dis)?like:\d+$"))
+async def react(callback: CallbackQuery, store: Store) -> None:
+    action, post_id = callback.data.split(":")
+    interesting = action == "like"
+    user = await store.get_user(callback.from_user.id)
+    first_like = interesting and not user.liked and not user.similar and user.subscribed
+    user.react(int(post_id), interesting)
+    await store.save_user(user)
+    await callback.answer(texts.LIKED if interesting else texts.DISLIKED)
+    if isinstance(callback.message, Message) and callback.message.reply_markup:
+        with suppress(TelegramAPIError):  # та же кнопка второй раз
+            await callback.message.edit_reply_markup(reply_markup=ui.mark_reaction(callback.message.reply_markup, callback.data))
+    if first_like:
+        await callback.message.answer(texts.OFFER_SIMILAR, reply_markup=ui.rows(
+            [ui.button(texts.OFFER_SIMILAR_YES, "similar:on")], [ui.button(texts.OFFER_NO, "similar:no")]))
+
+
+@menu.callback_query(F.data.in_({"similar:on", "similar:no"}))
+async def answer_similar(callback: CallbackQuery, store: Store) -> None:
+    enabled = callback.data == "similar:on"
+    user = await store.get_user(callback.from_user.id)
+    user.similar = enabled
+    await store.save_user(user)
+    await callback.answer()
+    await ui.edit(callback, texts.SIMILAR_ENABLED if enabled else texts.SIMILAR_DECLINED)
 
 
 # --- Входы в диалоги ---
@@ -158,38 +277,52 @@ async def cancel(message: Message, state: FSMContext) -> None:
     await message.answer(texts.CANCELLED, reply_markup=ui.MENU)
 
 
+@menu.callback_query(F.data.startswith("cancel:"))
+async def cancel_button(callback: CallbackQuery, state: FSMContext) -> None:
+    """Кнопка отменяет только свой диалог: нажатие под старым сообщением не сбивает текущий."""
+    await callback.answer()
+    if (await state.get_state() or "").startswith(callback.data.removeprefix("cancel:")):
+        await state.clear()
+        await ui.edit(callback, texts.CANCELLED)
+    elif isinstance(callback.message, Message):
+        with suppress(TelegramAPIError):
+            await callback.message.edit_reply_markup(reply_markup=None)
+
+
 @menu.message(F.text == texts.BTN_ASK)
 async def ask_menu(message: Message, state: FSMContext) -> None:
     await state.set_state(None)
     await message.answer(texts.ASK_QUESTION, reply_markup=ui.rows(
-        *[[ui.button(q, f"ask:{i}")] for i, q in enumerate(texts.SAMPLE_QUESTIONS)]))
+        *[[ui.button(q, f"ask:{i}")] for i, q in enumerate(texts.SAMPLE_QUESTIONS)], [ui.button(texts.PROGRAMS_ALL, "programs")]))
 
 
 @menu.message(F.text == texts.BTN_REVIEW)
-async def review_menu(message: Message, state: FSMContext) -> None:
+async def review_menu(message: Message, state: FSMContext, api: ApiClient) -> None:
     await state.set_state(None)
-    await message.answer(texts.REVIEW_MENU, reply_markup=ui.rows(
+    service = await api.ai_service()
+    notice = f"\n\n{texts.REVIEW_AI.format(service=service)}" if service else ""
+    await message.answer(texts.REVIEW_MENU + notice, reply_markup=ui.rows(
         [ui.button(texts.REVIEW_IDEA_BTN, "review:idea")],
         *[[ui.button(label, f"review:{key}")] for key, label in texts.PITCH_TARGETS.items()]))
 
 
-@menu.callback_query(F.data.startswith("review:"))
+@menu.callback_query(F.data.in_({"review:idea", *(f"review:{target}" for target in texts.PITCH_TARGETS)}))
 async def choose_review(callback: CallbackQuery, state: FSMContext) -> None:
     target = callback.data.split(":")[1]
     if target in texts.PITCH_TARGETS:
         await state.set_state(Dialog.pitch)
         await state.update_data(target=target)
-        await ui.edit(callback, texts.REVIEW_PITCH_ASK)
+        await ui.edit(callback, texts.REVIEW_PITCH_ASK, ui.cancel_keyboard(Dialog.pitch.state))
     else:
         await state.set_state(Dialog.idea)
-        await ui.edit(callback, texts.REVIEW_IDEA_ASK)
+        await ui.edit(callback, texts.REVIEW_IDEA_ASK, ui.cancel_keyboard(Dialog.idea.state))
     await callback.answer()
 
 
 @menu.message(F.text == texts.BTN_EXPERT)
 async def expert_menu(message: Message, state: FSMContext) -> None:
     await state.set_state(Dialog.expert)
-    await message.answer(texts.EXPERT_ASK)
+    await message.answer(texts.EXPERT_ASK, reply_markup=ui.cancel_keyboard(Dialog.expert.state))
 
 
 @menu.callback_query(F.data == "expert")
@@ -205,7 +338,7 @@ async def human_menu(message: Message, state: FSMContext, handoff: Handoff) -> N
         await message.answer(texts.HANDOFF_OFFLINE)
         return
     await state.set_state(Dialog.human)
-    await message.answer(texts.HANDOFF_ASK)
+    await message.answer(texts.HANDOFF_ASK, reply_markup=ui.cancel_keyboard(Dialog.human.state))
 
 
 @menu.callback_query(F.data == "human")
@@ -215,6 +348,9 @@ async def human_button(callback: CallbackQuery, state: FSMContext, handoff: Hand
 
 
 # --- M3: разбор. Текст проекта не пишем ни в состояние, ни в историю, ни в логи ---
+HEADINGS = ("Рынок", "Конкуренты", "Риски", "Что делать дальше", "Оценки", "Что исправить", "Проверьте")
+
+
 def bullets(title: str, items: list[str]) -> str:
     return f"{title}\n" + "\n".join(f"• {item}" for item in items) if items else ""
 
@@ -233,7 +369,7 @@ async def review_idea(message: Message, state: FSMContext, api: ApiClient) -> No
         await remove(wait_message)
     blocks = (f"Рынок\n{review.market}", bullets("Конкуренты", review.competitors), bullets("Риски", review.risks), bullets("Что делать дальше", review.next_steps))
     await ui.send_long(message, "\n\n".join(filter(None, blocks)), ui.rows([ui.button(texts.BTN_EXPERT, "expert")]),
-                       title="<b>Разбор идеи</b>", footer=texts.DEMO if review.demo else "")
+                       title="<b>Разбор идеи</b>", headings=HEADINGS, footer=texts.DEMO if review.demo else "")
 
 
 @dialogs.message(Dialog.pitch, F.text | F.document)
@@ -256,10 +392,10 @@ async def review_pitch(message: Message, state: FSMContext, api: ApiClient) -> N
         return
     finally:
         await remove(wait_message)
-    scores = [f"{name}: {score:g}" for name, score in review.score_by_criterion.items()]
+    scores = [f"{name}: {score:g} из 10" for name, score in review.score_by_criterion.items()]
     blocks = (bullets("Оценки", scores), bullets("Проверьте" if review.demo else "Что исправить", review.fixes))
     await ui.send_long(message, "\n\n".join(filter(None, blocks)) or "Замечаний нет.", ui.rows([ui.button(texts.BTN_EXPERT, "expert")]),
-                       title=f"<b>{texts.PITCH_TARGETS[target]}</b>", footer=texts.DEMO if review.demo else "")
+                       title=f"<b>{texts.PITCH_TARGETS[target]}</b>", headings=HEADINGS, footer=texts.DEMO if review.demo else "")
 
 
 @dialogs.message(Dialog.pitch)
@@ -271,6 +407,7 @@ async def pitch_wrong(message: Message) -> None:
 @dialogs.message(Dialog.expert, F.text)
 async def find_expert(message: Message, state: FSMContext, api: ApiClient, store: Store) -> None:
     await state.set_state(None)
+    await message.bot.send_chat_action(message.chat.id, "typing")
     result = await api.match_experts(message.text, (await store.get_user(message.chat.id)).profile)
     if not result.matches:
         await message.answer(texts.EXPERT_NONE, reply_markup=ui.HUMAN)
@@ -304,13 +441,14 @@ async def answer_question(message: Message, question: str, state: FSMContext, ap
     answer = await api.ask(question, user.profile)
     if answer.needs_handoff:
         sent = await handoff.send(user, question, history)
-        await message.answer(texts.HANDOFF_AUTO if sent else texts.NO_ANSWER_OFFLINE)
+        await message.answer(texts.HANDOFF_AUTO if sent else texts.NO_ANSWER_OFFLINE,
+                             reply_markup=ui.rows([ui.button(texts.PROGRAMS_ALL, "programs")]))
         return
     await ui.send_long(message, answer.text, ui.rows(*[[ui.link(s.title[:60], s.url)] for s in answer.sources[:5]], *ui.HUMAN.inline_keyboard),
                        footer=texts.DEMO if answer.mode == "demo" else texts.SOURCE_HINT)
 
 
-@menu.callback_query(F.data.startswith("ask:"))
+@menu.callback_query(F.data.in_({f"ask:{i}" for i in range(len(texts.SAMPLE_QUESTIONS))}))
 async def sample_question(callback: CallbackQuery, state: FSMContext, api: ApiClient, store: Store, handoff: Handoff) -> None:
     await callback.answer()
     question = texts.SAMPLE_QUESTIONS[int(callback.data.split(":")[1])]

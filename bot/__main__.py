@@ -5,15 +5,13 @@ import logging
 import os
 import sys
 
-from aiogram import Bot
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
-from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats
 from dotenv import load_dotenv
 
 from bot.api import ApiClient
-from bot.app import build_dispatcher
-from bot.store import MemoryStore
+from bot.run import run_bot
+from core.security import internal_key
+from core.settings import staff_chat_id
+from core.store import open_store
 
 
 async def main() -> None:
@@ -23,18 +21,13 @@ async def main() -> None:
     token = os.getenv("BOT_TOKEN", "").strip()
     if not token:
         sys.exit("Нет BOT_TOKEN. Создайте бота у @BotFather и впишите токен в .env")
-    staff_chat = os.getenv("STAFF_CHAT_ID", "").strip()
-    bot = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
-    api = ApiClient(os.getenv("API_URL", "http://127.0.0.1:8000"))
-    dp = build_dispatcher(bot, api, MemoryStore(), int(staff_chat) if staff_chat else None)
+    api = ApiClient(os.getenv("API_URL", "").strip() or "http://127.0.0.1:8000", key=internal_key(token))
+    store = await open_store()
     try:
-        await bot.set_my_commands(
-            [BotCommand(command="start", description="Подобрать программу"), BotCommand(command="expert", description="Стать экспертом ОСП"),
-             BotCommand(command="cancel", description="Отменить действие")],
-            scope=BotCommandScopeAllPrivateChats())
-        await dp.start_polling(bot)
+        await run_bot(token, staff_chat_id(), api, store)
     finally:
         await api.close()
+        await store.close()
 
 
 if __name__ == "__main__":

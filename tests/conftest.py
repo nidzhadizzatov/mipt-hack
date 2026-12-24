@@ -11,7 +11,7 @@ from backend.app import create_app
 from bot import expert, staff as staff_module, student
 from bot.api import ApiClient
 from bot.app import build_dispatcher
-from bot.store import MemoryStore
+from core.store import SQLiteStore
 from core.settings import Settings
 
 STAFF = -1001
@@ -45,7 +45,7 @@ class Harness:
     def __init__(self, staff=STAFF, api=None):
         self.tg = FakeTelegram()
         self.bot = Bot("42:TEST", session=self.tg, default=DefaultBotProperties(parse_mode="HTML"))
-        self.store = MemoryStore()
+        self.store = SQLiteStore(":memory:")
         self.api = api or ApiClient("http://test", httpx.ASGITransport(create_app(Settings())))
         # Роутеры — синглтоны модулей; в тестах диспетчеров несколько, поэтому отвязываем их от прошлого.
         for router in (staff_module.router, staff_module.public, student.menu, student.dialogs, expert.router):
@@ -65,14 +65,23 @@ class Harness:
             message_id=1000 + self.n, date=NOW, text=text, from_user=User(id=user, is_bot=False, first_name="T"),
             chat=Chat(id=chat, type="private" if chat > 0 else "supergroup"), **kwargs))
 
-    async def tap(self, data, user=1):
-        message = Message(message_id=5, date=NOW, chat=Chat(id=user, type="private"), text="x")
+    async def tap(self, data, user=1, chat=None, markup=None):
+        chat = chat or user
+        message = Message(message_id=5, date=NOW, chat=Chat(id=chat, type="private" if chat > 0 else "supergroup"), text="x", reply_markup=markup)
         return await self._feed(callback_query=dict(
             id="1", from_user=User(id=user, is_bot=False, first_name="T"), chat_instance="1", data=data, message=message))
 
 
 def texts_of(calls):
-    return [c.text for c in calls if getattr(c, "text", None) and type(c).__name__ in {"SendMessage", "EditMessageText"}]
+    found = []
+    for c in calls:
+        if type(c).__name__ in {"SendMessage", "EditMessageText"}:
+            found.append(c.text)
+        elif type(c).__name__ == "SendPhoto":
+            found.append(c.caption)
+        elif type(c).__name__ == "EditMessageMedia":
+            found.append(c.media.caption)
+    return found
 
 
 def buttons_of(calls):

@@ -1,11 +1,14 @@
 """Клиент общего API: сайт и бот получают одинаковые ответы."""
 
+import datetime as dt
+
 import httpx
 
 from core.models import (
     ChatResponse, MatchResponse, PitchReviewResponse, PostAnalysis, Profile, Program,
     RecommendationResponse, ReviewResponse, SkillsResponse,
 )
+from core.security import INTERNAL_HEADER
 
 
 class ApiError(Exception):
@@ -13,9 +16,10 @@ class ApiError(Exception):
 
 
 class ApiClient:
-    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None, key: str = "") -> None:
         # trust_env=False: системный прокси не должен перехватывать запросы к localhost.
-        self._http = httpx.AsyncClient(base_url=base_url, timeout=45, transport=transport, trust_env=False)
+        self._http = httpx.AsyncClient(base_url=base_url, timeout=45, transport=transport, trust_env=False,
+                                       headers={INTERNAL_HEADER: key} if key else {})
         self._programs: dict[str, Program] = {}
 
     async def close(self) -> None:
@@ -34,6 +38,10 @@ class ApiClient:
         if not self._programs:
             self._programs = {row["id"]: Program.model_validate(row) for row in await self._request("GET", "/programs")}
         return self._programs
+
+    async def ai_service(self) -> str | None:
+        """Сервис, куда уходят тексты. None — работает демо."""
+        return (await self._request("GET", "/config")).get("ai_service")
 
     async def recommend(self, profile: Profile) -> RecommendationResponse:
         return RecommendationResponse.model_validate(await self._request("POST", "/recommendations", json=profile.model_dump()))
@@ -60,5 +68,7 @@ class ApiClient:
         body = {"text": text, "profile": profile.model_dump() if profile else None}
         return MatchResponse.model_validate(await self._request("POST", "/experts/match", json=body))
 
-    async def analyze_post(self, text: str) -> PostAnalysis:
-        return PostAnalysis.model_validate(await self._request("POST", "/posts/analyze", json={"text": text}))
+    async def analyze_post(self, text: str, date: dt.date | None = None) -> PostAnalysis:
+        """date — день публикации: от него считаются сроки вроде «до 20 января»."""
+        body = {"text": text} | ({"date": date.isoformat()} if date else {})
+        return PostAnalysis.model_validate(await self._request("POST", "/posts/analyze", json=body))

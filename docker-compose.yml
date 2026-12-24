@@ -1,0 +1,42 @@
+# Запуск на сервере: docker compose up -d --build
+# Пароли — только латиница и цифры: APP_DB_PASSWORD подставляется в адрес базы.
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Впишите POSTGRES_PASSWORD в .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Впишите APP_DB_PASSWORD в .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d osp"]
+      interval: 5s
+      retries: 20
+    # Порт наружу не открыт: база видна только соседним контейнерам.
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment: &database
+      DATABASE_URL: postgresql://osp_bot:${APP_DB_PASSWORD}@db:5432/osp
+    ports: ["8000:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+
+  bot:
+    build: .
+    command: python -m bot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *database
+      API_URL: http://api:8000
+    depends_on:
+      db: {condition: service_healthy}
+      api: {condition: service_started}
+
+volumes:
+  db:
