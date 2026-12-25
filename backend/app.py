@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import datetime as dt
 import logging
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -6,6 +8,9 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from aiogram.utils.web_app import safe_parse_webapp_init_data
 
 from core import live
 from core.catalog import load_programs
@@ -17,17 +22,36 @@ from core.models import (
 )
 from core.modules import MLModule
 from core.navigator import Navigator, build_navigator
-from core.reminders import opened_programs
-from core.security import INTERNAL_HEADER, RateLimit, same_key
+from core.reminders import Frequency, User, opened_programs
+from core.office import MAX_BYTES, SAMPLE, ScreeningResponse, Stats, check, ordered, parse, stats
+from core.security import INTERNAL_HEADER, OFFICE_HEADER, TELEGRAM_HEADER, RateLimit, office_code, same_key
 from core.settings import Settings
 from core.store import open_store
+from core.taxonomy import TOPICS
 
 logger = logging.getLogger(__name__)
 MAX_PITCH_BYTES = 20 * 1024 * 1024
 MAX_JSON_BYTES = 64 * 1024
 AI_REQUESTS_PER_MINUTE = 15  # на один адрес: иначе один посетитель съест бесплатный лимит модели
+WRONG_CODES_PER_MINUTE = 10
+SESSION = dt.timedelta(hours=24)  # столько действует подпись, с которой Telegram открыл приложение
 SITE_REQUESTS_PER_MINUTE = 60  # на весь сайт: адрес посетителя можно подделать
-SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "strict-origin-when-cross-origin"}
+SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff",
+                    # Внутри себя сайт открывает только веб-версия Telegram: там живёт мини-приложение.
+                    "Content-Security-Policy": "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org", "Referrer-Policy": "strict-origin-when-cross-origin"}
+
+
+class Me(BaseModel):
+    """То же, что «Мои напоминания» в боте. В PATCH меняются только присланные поля."""
+    topics: set[Tag] = Field(default_factory=set)
+    frequency: Frequency | None = None
+    similar: bool = False
+    waitlist: set[str] = Field(default_factory=set)
+    profile: Profile | None = None
+
+    @classmethod
+    def of(cls, user: User) -> "Me":
+        return cls(topics=user.topics, frequency=user.frequency, similar=user.similar, waitlist=user.waitlist, profile=user.profile)
 
 
 @asynccontextmanager
@@ -56,7 +80,7 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
     @app.middleware("http")
     async def protect(request: Request, call_next):
         size = request.headers.get("content-length", "0")
-        if request.url.path != "/api/review/pitch" and size.isdecimal() and int(size) > MAX_JSON_BYTES:
+        if request.url.path not in {"/api/review/pitch", "/api/office/applications"} and size.isdecimal() and int(size) > MAX_JSON_BYTES:
             response = JSONResponse({"detail": "Слишком большой запрос"}, 413)
         else:
             response = await call_next(request)
@@ -74,6 +98,15 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
         if settings.internal_key and not same_key(key, settings.internal_key):
             raise HTTPException(403, "Доступно только боту")
 
+    wrong_codes, office_key = RateLimit(WRONG_CODES_PER_MINUTE), office_code(settings.internal_key)
+
+    def office_only(key: str | None = Header(None, alias=INTERNAL_HEADER), code: str | None = Header(None, alias=OFFICE_HEADER)):
+        if same_key(key, settings.internal_key) or same_key((code or "").strip().lower(), office_key):
+            return
+        if not wrong_codes.allow("office"):  # чтобы код нельзя было подобрать
+            raise HTTPException(429, "Слишком много попыток. Подождите минуту.")
+        raise HTTPException(403, "Код не подошёл. Получите его командой /office в служебном чате.")
+
     public_ai, internal = [Depends(not_too_often)], [Depends(bot_only)]
 
     @app.get("/api/health")
@@ -82,7 +115,7 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
 
     @app.get("/api/config")
     def config():
-        return {"mode": settings.mode, "telegram_url": f"https://t.me/{settings.bot_username}" if settings.bot_username else None, "contact_email": "inc@mipt.ru", "ai_service": settings.ai_service or None}
+        return {"mode": settings.mode, "telegram_url": f"https://t.me/{settings.bot_username}" if settings.bot_username else None, "contact_email": "inc@mipt.ru", "ai_service": settings.ai_service or None, "topics": TOPICS}
 
     @app.get("/api/programs")
     def list_programs():
@@ -165,6 +198,81 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
         tags = await run_module(reminder, "classify", PostTags, post, timeout=40)
         events = await run_module(reminder, "extract_deadlines", list[Event], post, timeout=40)
         return PostAnalysis(tags=tags, events=events, opened_program_ids=opened_programs(post.text, tags, programs), demo=reminder.demo)
+
+    # --- Мини-приложение в Telegram: свои напоминания человек настраивает там же ---
+    def telegram_user(init_data: str = Header("", alias=TELEGRAM_HEADER)) -> int:
+        """Кто открыл приложение, говорит подпись Telegram, а не сам запрос."""
+        try:
+            data = safe_parse_webapp_init_data(settings.bot_token, init_data) if settings.bot_token else None
+        except (ValueError, KeyError, TypeError):
+            data = None
+        if not data or not data.user or dt.datetime.now(dt.timezone.utc) - data.auth_date > SESSION:
+            raise HTTPException(401, "Не получилось узнать вас. Закройте приложение и откройте его из бота ещё раз.")
+        return data.user.id
+
+    @app.get("/api/me", response_model=Me)
+    async def me(user_id: int = Depends(telegram_user)):
+        store = await open_store()
+        try:
+            return Me.of(await store.get_user(user_id))
+        finally:
+            await store.close()
+
+    @app.patch("/api/me", response_model=Me)
+    async def change_me(change: Me, user_id: int = Depends(telegram_user)):
+        store = await open_store()
+        try:
+            user = await store.get_user(user_id)
+            for name in change.model_fields_set:
+                setattr(user, name, getattr(change, name))
+            user.waitlist &= {p.id for p in programs if p.status == "closed"}
+            await store.save_user(user)
+            return Me.of(user)
+        finally:
+            await store.close()
+
+    # --- M6 и сводка: только для сотрудников. Заявки живут, пока идёт запрос ---
+    async def screened(data: bytes, synthetic: bool) -> ScreeningResponse:
+        try:
+            applications = parse(data)
+        except (ValueError, csv.Error) as error:
+            raise HTTPException(422, str(error) if type(error) is ValueError else "Не получилось прочитать таблицу. Сохраните её как CSV.") from None
+        if settings.ai_service:
+            from llm.screener import screen
+            items = await screen(applications)
+        else:
+            items = ordered(map(check, applications))
+        return ScreeningResponse(items=items, scored=sum(i.average is not None for i in items), synthetic=synthetic)
+
+    sample: list[ScreeningResponse] = []
+
+    @app.post("/api/office/applications", response_model=ScreeningResponse, dependencies=[Depends(office_only)])
+    async def screen_applications(request: Request):
+        """Тело запроса — таблица CSV."""
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_BYTES:
+                raise HTTPException(413, "Файл больше 1 МБ. Разделите таблицу на части.")
+        return await screened(bytes(body), synthetic=False)
+
+    @app.post("/api/office/applications/sample", response_model=ScreeningResponse, dependencies=[Depends(office_only)])
+    async def screen_sample():
+        """Условные заявки для показа. Готовый разбор запоминаем, чтобы не тратить лимит модели."""
+        if sample:
+            return sample[0]
+        result = await screened(SAMPLE.read_bytes(), synthetic=True)
+        if result.scored == len(result.items):
+            sample.append(result)
+        return result
+
+    @app.get("/api/office/stats", response_model=Stats, dependencies=[Depends(office_only)])
+    async def office_stats():
+        store = await open_store()
+        try:
+            return await stats(store, programs)
+        finally:
+            await store.close()
 
     dist = Path(__file__).resolve().parents[1] / "web" / "dist"
     if dist.is_dir():

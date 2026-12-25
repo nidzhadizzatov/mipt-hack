@@ -87,9 +87,9 @@ svg { flex-shrink: 0; }
 /* Catalog */
 .catalog, .how-section { padding-top: 80px; }
 .section-heading { margin-bottom: 28px; }
-.profile-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; padding: 14px 18px; border-radius: var(--radius-sm); background: var(--blue-faint); font-size: 15px; }
+.profile-strip { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 14px 18px; border-radius: var(--radius-sm); background: var(--blue-faint); font-size: 15px; }
 .profile-strip button { color: var(--blue); }
-.profile-strip button { min-height: 36px; margin-left: auto; font-weight: 600; }
+.profile-strip button { flex-shrink: 0; min-height: 36px; margin-left: auto; font-weight: 600; }
 .catalog-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .category-tabs { position: relative; display: flex; flex-wrap: wrap; gap: 8px; }
 .category-tabs button { min-height: 42px; padding: 0 16px; border-radius: 10px; background: var(--blue-faint); font-size: 14px; font-weight: 500; white-space: nowrap; }
@@ -100,8 +100,8 @@ svg { flex-shrink: 0; }
 .catalog-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--ink); font-size: 15px; }
 .catalog-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; margin: 14px 0; font-size: 14px; color: var(--muted); }
 .catalog-meta > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.catalog-meta button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 10px; }
-@media (hover: hover) { .catalog-meta button:hover { background: var(--blue-faint); } }
+.catalog-meta button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 10px; background: var(--blue-faint); }
+@media (hover: hover) { .catalog-meta button:hover { background: var(--blue-soft); } }
 .catalog-meta .filter-active, .catalog-meta .filter-active:hover { background: var(--blue-soft); color: var(--blue-dark); }
 .catalog-disclaimer { margin-top: 20px; font-size: 14px; color: var(--muted); }
 
@@ -284,8 +284,78 @@ svg { flex-shrink: 0; }
 .contact-address { font-size: 15px; }
 .dialog-description ~ .button { margin: 22px 10px 0 0; }
 
+/* Office */
+.office, .office-login { margin-bottom: 64px; }
+.office-login { max-width: 520px; margin: 72px auto 120px; }
+.office-login h1, .office-title h1 { font-size: 36px; }
+.office-login p { margin-top: 12px; color: var(--muted); }
+.office-login .form-error { color: #8f1d1d; }
+.office-login form { display: flex; gap: 10px; margin-top: 24px; }
+.office-login input { flex: 1; min-width: 0; height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.office-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.office > .office-title { padding: 40px 0 24px; }
+.office-block { margin-bottom: 24px; padding: 28px; border: 1px solid var(--line); border-radius: var(--radius); }
+.office-block h2 { font-size: 28px; }
+.office-block > p { max-width: 720px; margin-top: 10px; color: var(--muted); }
+.office-block > .form-error { color: #8f1d1d; }
+.office-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.office-actions label { cursor: pointer; }
+.office-actions label:focus-within { outline: 3px solid #7db2ff; outline-offset: 2px; }
+.office-actions .is-busy { opacity: 0.6; cursor: progress; }
+.application-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 20px 0 0; padding: 0; list-style: none; }
+.application-list > li { display: flex; flex-direction: column; gap: 10px; padding: 20px; border-radius: 16px; background: var(--blue-faint); font-size: 15px; overflow-wrap: anywhere; }
+.application-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.application-head h3 { font-size: 19px; }
+.application-score { flex-shrink: 0; font-size: 22px; color: var(--blue-dark); }
+.application-score small { font-size: 13px; font-weight: 400; color: var(--muted); }
+.application-list dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
+.application-list dt { color: var(--muted); }
+.application-list dd { font-weight: 600; }
+.application-flags { display: flex; flex-wrap: wrap; gap: 6px; }
+.application-flags span { padding: 4px 10px; border-radius: 6px; background: #fff1d6; color: #6b4300; font-size: 13px; }
+.application-question { margin-top: auto; }
+.office-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
+.office-totals > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: 16px; border-radius: 14px; background: var(--blue-faint); }
+.office-totals dd { font-size: 30px; font-weight: 600; line-height: 1.2; }
+.office-totals dt { font-size: 14px; color: var(--muted); }
+.office-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
+.office-counts p, .office-gaps p { margin-top: 10px; font-size: 15px; color: var(--muted); }
+.office-counts ul, .office-gaps ul { margin: 10px 0 0; padding: 0; list-style: none; font-size: 15px; }
+.office-counts li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 6px 0; }
+.office-counts i { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--blue); }
+.office-gaps { margin-top: 28px; }
+.office-gaps li { padding: 10px 0; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+
+/* Reminders and Telegram */
+.reminders { max-width: 640px; padding: 24px 0 40px; }
+.reminders h1 { font-size: 32px; }
+.reminders h2 { margin: 28px 0 12px; font-size: 18px; font-weight: 600; letter-spacing: 0; }
+.reminders-status { margin-top: 8px; color: var(--muted); }
+.reminder-topics { display: flex; flex-wrap: wrap; gap: 8px; }
+.reminder-topics button, .reminder-frequency button { min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 12px; font-size: 15px; }
+.reminder-frequency { display: grid; gap: 8px; }
+.reminder-topics .selected, .reminder-frequency .selected { border-color: var(--blue); background: var(--blue); color: #fff; }
+.reminder-similar { display: flex; align-items: center; gap: 12px; margin-top: 20px; min-height: 44px; cursor: pointer; }
+.reminder-similar input { flex-shrink: 0; width: 22px; height: 22px; accent-color: var(--blue); }
+.reminder-waiting { margin: 0; padding: 0; list-style: none; }
+.reminder-waiting li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; border-top: 1px solid var(--line-soft); }
+.reminder-waiting button { min-height: 44px; color: var(--blue); font-size: 15px; }
+.reminders-off { width: 100%; margin-top: 28px; }
+.app-tabs { display: none; }
+.in-telegram .hero-shell, .in-telegram .telegram-section, .in-telegram .how-section, .in-telegram .footer-top,
+.in-telegram .footer-bottom > :not([href='#office']), .in-telegram .assistant-breadcrumb, .in-telegram .assistant-sidebar { display: none; }
+.in-telegram body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+.in-telegram .catalog { padding-top: 20px; }
+.in-telegram .assistant-layout { margin: 12px 0; }
+.in-telegram .chat-panel { height: calc(100dvh - 96px - env(safe-area-inset-bottom)); }
+.in-telegram .footer { margin: 24px auto 8px; padding: 0; background: none; }
+.in-telegram .footer-bottom { color: var(--muted); }
+.in-telegram .app-tabs { position: fixed; z-index: 20; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line-soft); background: #fff; }
+.app-tabs a, .app-tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; font-size: 12px; color: var(--muted); }
+.app-tabs .active { color: var(--blue); }
+
 /* Footer */
-.footer { margin-bottom: 24px; padding: 32px 36px; border-radius: 24px; background: var(--footer) url('/brand/rings.svg') right 250px top / 230px no-repeat; color: #fff; }
+.footer { margin-bottom: 24px; padding: 32px 36px; border-radius: 24px; background: var(--footer) url('/brand/rings.svg') right top / 230px no-repeat; color: #fff; }
 .footer-top { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding-bottom: 28px; }
 .footer-logos { display: flex; align-items: center; gap: 28px; }
 .footer-logos img { width: auto; height: 44px; }
@@ -319,6 +389,8 @@ svg { flex-shrink: 0; }
   .how-grid, .telegram-section, .assistant-layout { grid-template-columns: minmax(0, 1fr); }
   .assistant-layout { display: flex; flex-direction: column-reverse; }
   .telegram-section { gap: 32px; padding: 32px; }
+  .application-list, .office-grid { grid-template-columns: minmax(0, 1fr); }
+  .office-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .footer-top { flex-direction: column; align-items: flex-start; }
 }
 
@@ -340,7 +412,7 @@ svg { flex-shrink: 0; }
   .catalog-search input { font-size: 16px; }  /* меньше 16px — айфон приближает страницу */
   .catalog-meta { flex-wrap: wrap; }
   .program-card { flex-direction: column; min-height: 0; padding: 12px; }
-  .program-image, .program-featured .program-image { flex: none; height: 250px; }
+  .program-image, .program-featured .program-image { flex: none; height: 190px; }
   .program-copy { padding: 4px; }
   .program-featured h3 { font-size: 24px; }
   .card-link { width: 100%; }
@@ -349,8 +421,12 @@ svg { flex-shrink: 0; }
   .telegram-section { margin-block: 64px; padding: 24px 18px; }
   .chat-panel { height: max(500px, calc(100dvh - 160px)); }
   .chat-messages { padding: 18px 14px; }
+  .office-block { padding: 20px 16px; }
+  .office-actions .button { width: 100%; }
+  .office-login { margin: 40px auto 72px; }
   .chat-composer { margin-inline: 12px; }
-  .chat-footnote { padding-inline: 14px; }
+  .chat-footnote { gap: 12px; padding-inline: 14px; line-height: 1.4; }
+  .dialog .contact-bot { width: 100%; }
   .dialog-panel { padding: 26px 18px; }
   .dialog h2 { font-size: 26px; }
   .wizard-dialog .dialog-panel { --pad: 18px; padding-bottom: 18px; }
@@ -363,7 +439,7 @@ svg { flex-shrink: 0; }
   .wizard-result { gap: 12px; padding: 12px; }
   .wizard-result > img { flex-basis: 76px; width: 76px; min-height: 96px; }
   .dialog-wide .dialog-panel { display: block; padding: 12px; }
-  .program-detail-image { height: 240px; }
+  .program-detail-image { height: 190px; }
   .program-detail-copy h2 { padding-right: 0; }
   .program-detail-copy { padding: 18px 8px 8px; }
   .footer { padding: 26px 20px; }
@@ -378,6 +454,13 @@ svg { flex-shrink: 0; }
   .program-detail-copy h2 { font-size: 23px; }
   .wizard-result strong { font-size: 16px; }
   .topic-options { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Открыта клавиатура: место нужнее переписке, чем вкладкам. */
+@media (max-height: 520px) {
+  .in-telegram:has(textarea:focus, input:focus) :is(.app-tabs, .chat-topbar, .chat-footnote) { display: none; }
+  .in-telegram body:has(textarea:focus, input:focus) { padding-bottom: 0; }
+  .in-telegram .chat-panel:has(textarea:focus) { height: calc(100dvh - 24px); padding-bottom: 12px; }
 }
 
 /* Телефон боком: варианты не помещаются между заголовком и кнопками, поэтому листается всё окно. */

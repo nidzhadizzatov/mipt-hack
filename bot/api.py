@@ -8,11 +8,14 @@ from core.models import (
     ChatResponse, MatchResponse, PitchReviewResponse, PostAnalysis, Profile, Program,
     RecommendationResponse, ReviewResponse, SkillsResponse,
 )
+from core.office import ScreeningResponse
 from core.security import INTERNAL_HEADER
 
 
 class ApiError(Exception):
-    """API недоступен или вернул ошибку."""
+    """API недоступен или вернул ошибку. hint — готовое объяснение для человека, если оно есть."""
+
+    hint = ""
 
 
 class ApiClient:
@@ -32,7 +35,11 @@ class ApiClient:
             return response.json()
         except (httpx.HTTPError, ValueError) as error:
             # Только тип ошибки: тело запроса может содержать идею студента.
-            raise ApiError(f"{path}: {type(error).__name__}") from None
+            failure = ApiError(f"{path}: {type(error).__name__}")
+            if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in {413, 422}:
+                detail = error.response.json().get("detail")
+                failure.hint = detail if isinstance(detail, str) else ""
+            raise failure from None
 
     async def programs(self) -> dict[str, Program]:
         if not self._programs:
@@ -60,6 +67,11 @@ class ApiClient:
             content=pitch if is_pdf else pitch.encode(),
             headers={"Content-Type": "application/pdf" if is_pdf else "text/plain; charset=utf-8"},
         ))
+
+    async def screen_applications(self, table: bytes | None) -> ScreeningResponse:
+        """None — условные заявки для показа."""
+        path = "/office/applications" + ("" if table is not None else "/sample")
+        return ScreeningResponse.model_validate(await self._request("POST", path, content=table or b"", headers={"Content-Type": "text/csv"}))
 
     async def extract_skills(self, text: str) -> SkillsResponse:
         return SkillsResponse.model_validate(await self._request("POST", "/experts/skills", json={"text": text}))

@@ -9,12 +9,17 @@ from collections import deque
 from cryptography.fernet import Fernet, InvalidToken
 
 logger = logging.getLogger(__name__)
-INTERNAL_HEADER = "X-Internal-Key"
+INTERNAL_HEADER, OFFICE_HEADER, TELEGRAM_HEADER = "X-Internal-Key", "X-Office-Code", "X-Telegram-Init-Data"
 
 
 def internal_key(bot_token: str) -> str:
     """Общий секрет бота и API. Выводится из токена, поэтому отдельной настройки не требует, а сам токен по сети не ходит."""
     return hmac.new(bot_token.encode(), b"osp-internal-api", hashlib.sha256).hexdigest() if bot_token else ""
+
+
+def office_code(key: str) -> str:
+    """Код для раздела Офиса на сайте. Сотрудник получает его командой /office в служебном чате."""
+    return hmac.new(key.encode(), b"osp-office", hashlib.sha256).hexdigest()[:12] if key else ""
 
 
 def same_key(given: str | None, expected: str) -> bool:

@@ -23,10 +23,14 @@ def student_id(text: str | None) -> int | None:
     return int(match[1]) if match else None
 
 
+def hide_contacts(text: str) -> str:
+    return _CONTACT.sub("[контакт]", text)
+
+
 def student_question(text: str | None) -> str | None:
     """Только сам вопрос, без адреса и профиля. Почту, телефон и ник прячем: вопрос может попасть в базу знаний."""
     match = _QUESTION.match(text or "")
-    return _CONTACT.sub("[контакт]", match[1]) if match else None
+    return hide_contacts(match[1]) if match else None
 
 
 class Handoff:

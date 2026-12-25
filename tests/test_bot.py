@@ -208,9 +208,11 @@ def test_cancel_button_only_stops_its_own_dialog(harness):
 def test_reminders_say_what_is_missing(harness):
     async def run():
         h = harness()
-        assert texts.REMINDERS_NEED_FREQUENCY in texts_of(await h.tap("sub:ai"))[0]
+        assert "✓ ИИ" in str(await h.tap("sub:ai"))
+        assert texts.REMINDERS_NEED_FREQUENCY in texts_of(await h.tap("reminders"))[0]
         assert "Включены" in texts_of(await h.tap("freq:weekly"))[0]
-        assert texts.REMINDERS_NEED_TOPICS in texts_of(await h.tap("sub:ai"))[0]
+        await h.tap("sub:ai")
+        assert texts.REMINDERS_NEED_TOPICS in texts_of(await h.tap("reminders"))[0]
         await h.tap("wait:fiztekh-idea")
         calls = await h.tap("stop:view")
         assert texts.REMINDERS_OFF in texts_of(calls)[0] and "stop:view" not in buttons_of(calls)

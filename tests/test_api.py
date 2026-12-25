@@ -73,3 +73,16 @@ def test_staff_posts_do_not_reach_students():
     user = User(1, Profile(stage="idea", topic="ai"), {"ai"}, "instant")
     tags = PostTags(topics=["ai"], type="announcement", audience="university_staff")
     assert plan_delivery(PostAnalysis(tags=tags, events=[], opened_program_ids=[], demo=True), [user]).instant == []
+
+
+def test_office_is_closed_and_hides_personal_data():
+    """Заявки видны только по коду, имена и контакты отбрасываем до разбора."""
+    from core.office import SAMPLE, parse
+    from core.security import OFFICE_HEADER, office_code
+
+    client = TestClient(create_app(Settings(internal_key="key")))
+    table = SAMPLE.read_bytes()
+    assert client.post("/api/office/applications", content=table).status_code == 403
+    items = client.post("/api/office/applications", content=table, headers={OFFICE_HEADER: office_code("key")}).json()["items"]
+    assert len(items) == 6 and "Не указана команда" in str(items)
+    assert not any("@" in app.model_dump_json() or "заявитель" in app.model_dump_json() for app in parse(table))

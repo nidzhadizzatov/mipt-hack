@@ -1,12 +1,13 @@
 """Клавиатуры, подписи и безопасная отправка сообщений."""
 
+import os
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
 from aiogram.exceptions import TelegramBadRequest, TelegramEntityTooLarge
-from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, KeyboardButton, Message, ReplyKeyboardMarkup
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, KeyboardButton, Message, ReplyKeyboardMarkup, WebAppInfo
 
 from bot import texts
 from core.models import Profile, Program
@@ -18,15 +19,26 @@ _uploaded: dict[str, str] = {}  # file_id: картинку загружаем �
 
 STAGES = {"exploring": "Пока нет идеи", "idea": "Есть идея", "prototype": "Команда и прототип", "customers": "Есть клиенты"}
 SPHERES = {key: TOPICS[key] for key in INDUSTRIES} | {"other": "Другое"}
-MENU = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text=texts.BTN_MATCH), KeyboardButton(text=texts.BTN_PROGRAMS)],
-        [KeyboardButton(text=texts.BTN_ASK), KeyboardButton(text=texts.BTN_EXPERT)],
-        [KeyboardButton(text=texts.BTN_REVIEW)],
-        [KeyboardButton(text=texts.BTN_REMINDERS), KeyboardButton(text=texts.BTN_HUMAN)],
-    ],
-    resize_keyboard=True, input_field_placeholder="Ваш вопрос",
-)
+
+
+def app_url() -> str:
+    """Адрес мини-приложения. Telegram открывает только https, поэтому без него всё остаётся в чате."""
+    url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    return url if url.startswith("https://") else ""
+
+
+def menu() -> ReplyKeyboardMarkup:
+    """Кнопка приложения присылает сообщение со ссылкой: если открыть его прямо отсюда, Telegram не скажет сайту, кто пришёл."""
+    first = [texts.BTN_APP] if app_url() else [texts.BTN_MATCH, texts.BTN_REMINDERS]
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=text) for text in row] for row in (first, [texts.BTN_ASK, texts.BTN_REVIEW], [texts.BTN_HUMAN])],
+        resize_keyboard=True, input_field_placeholder="Ваш вопрос")
+
+
+def app_rows(view: str = "") -> list[list[InlineKeyboardButton]]:
+    if not app_url():
+        return []
+    return [[InlineKeyboardButton(text=texts.BTN_APP, web_app=WebAppInfo(url=f"{app_url()}/" + (f"?view={view}" if view else "")))]]
 
 
 def button(text: str, data: str) -> InlineKeyboardButton:
@@ -77,7 +89,7 @@ def reminders_view(user: User, programs: Mapping[str, Program]) -> tuple[str, In
     waiting = [p for p in programs.values() if p.id in user.waitlist]
     if waiting:
         text += "\n\n" + escape(texts.WAITLIST.format(programs=", ".join(p.short_title for p in waiting)))
-    keyboard = toggles("sub", TOPICS, user.topics)
+    keyboard = [[button(texts.REMINDERS_TOPICS.format(count=len(user.topics) or "не выбраны"), "topics")]]
     keyboard += [[button(f"✓ {label}" if user.frequency == key else label, f"freq:{key}")] for key, label in texts.FREQUENCIES.items()]
     keyboard.append([button(("✓ " if user.similar else "") + texts.SIMILAR_OPTION, "similar:toggle")])
     keyboard += [[button(f"Не ждать: {p.short_title}", f"unwait:{p.id}")] for p in waiting]
@@ -86,6 +98,10 @@ def reminders_view(user: User, programs: Mapping[str, Program]) -> tuple[str, In
     if user.topics or user.frequency or waiting:
         keyboard.append([button(texts.REMINDERS_STOP, "stop:view")])
     return text, rows(*keyboard)
+
+
+def topics_view(user: User) -> tuple[str, InlineKeyboardMarkup]:
+    return texts.REMINDERS_TOPICS_ASK, rows(*toggles("sub", TOPICS, user.topics), [button(texts.DONE, "reminders")])
 
 
 def profile_line(profile: Profile | None) -> str:

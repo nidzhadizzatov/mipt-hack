@@ -119,7 +119,7 @@ def test_internal_methods_need_the_key():
 def test_big_request_and_headers():
     client = TestClient(create_app(Settings()))
     response = client.post("/api/chat", content=b"x" * 70_000)
-    assert response.status_code == 413 and response.headers["X-Frame-Options"] == "DENY"
+    assert response.status_code == 413 and "frame-ancestors 'self'" in response.headers["Content-Security-Policy"]
 
 
 def test_flood_is_stopped_with_one_warning(harness):

@@ -21,6 +21,7 @@ Telegram-бот и сайт для Офиса студенческого пре�
 ```
 .venv\Scripts\python -m uvicorn backend.app:app --port 8000
 .venv\Scripts\python -m bot
+.venv\Scripts\python -m bot.tunnel   # бот с мини-приложением, вместо обычного запуска; нужен tools/cloudflared.exe
 cd web; npm run dev
 .venv\Scripts\python -m pytest
 ```

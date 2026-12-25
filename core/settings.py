@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
@@ -26,6 +26,7 @@ class Settings:
     experts_module: str = ""
     ai_service: str = ""  # куда уходят тексты; показываем пользователю
     internal_key: str = ""  # запросы, которые вправе делать только бот
+    bot_token: str = field(default="", repr=False)  # проверяем подпись Telegram в мини-приложении
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -45,4 +46,4 @@ class Settings:
 
         return cls(mode, module("NAVIGATOR_MODULE", "llm.navigator"), threshold, username,
                    module("REMINDER_MODULE", "llm.reminder" if ai else ""), module("REVIEWER_MODULE", "llm.reviewer" if ai else ""),
-                   module("EXPERTS_MODULE", "llm.experts" if ai else ""), ai, internal_key(os.getenv("BOT_TOKEN", "").strip()))
+                   module("EXPERTS_MODULE", "llm.experts" if ai else ""), ai, internal_key(token := os.getenv("BOT_TOKEN", "").strip()), token)

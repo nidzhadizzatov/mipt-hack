@@ -13,7 +13,18 @@ export interface Answer {
   text: string; sources: Source[]; confidence: number;
   needs_handoff: boolean; mode: 'demo' | 'live';
 }
-export interface Config { mode: 'demo' | 'live'; telegram_url: string | null; contact_email: string; ai_service: string | null }
+export interface Config { mode: 'demo' | 'live'; telegram_url: string | null; contact_email: string; ai_service: string | null; topics: Record<string, string> }
+export interface Me { topics: string[]; frequency: 'instant' | 'weekly' | 'deadline' | null; similar: boolean; waitlist: string[]; profile: Profile | null }
+export interface Screening {
+  number: number; title: string; summary: string; track: string;
+  scores: Record<string, number>; average: number | null; flags: string[]; question: string;
+}
+export interface ScreeningResult { items: Screening[]; scored: number; synthetic: boolean }
+export interface Count { label: string; count: number }
+export interface OfficeStats {
+  users: number; subscribed: number; experts: number; answers: number;
+  waiting: Count[]; stages: Count[]; interests: Count[]; gaps: string[];
+}
 export const stages: { id: Stage; label: string; description: string }[] = [
   { id: 'exploring', label: 'Ищу идею', description: 'Хочу понять, с чего начать' },
   { id: 'idea', label: 'Есть идея', description: 'Хочу проверить и развить её' },

@@ -1,5 +1,6 @@
 """Сценарии студента: онбординг, вопросы, разбор, эксперты, напоминания."""
 
+import datetime as dt
 from contextlib import suppress
 from html import escape, unescape
 from io import BytesIO
@@ -14,7 +15,8 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import texts, ui
 from bot.api import ApiClient, ApiError
-from bot.handoff import Handoff
+from bot.delivery import MOSCOW
+from bot.handoff import Handoff, hide_contacts
 from core.store import Store
 from core.models import Profile, Program
 from core.reminders import User
@@ -50,14 +52,25 @@ async def remove(message: Message) -> None:
 @menu.message(CommandStart())
 async def start(message: Message, command: CommandObject, state: FSMContext, api: ApiClient, store: Store, handoff: Handoff) -> None:
     await state.clear()
-    await ui.send_card(message, ui.Card("welcome.jpg", texts.WELCOME, ui.rows()), ui.MENU)
+    await ui.send_card(message, ui.Card("welcome.jpg", texts.WELCOME, ui.rows()), ui.menu())
     if (command.args or "").startswith("wait_"):  # переход с карточки программы на сайте
         await message.answer(await join_waitlist(message.chat.id, command.args.removeprefix("wait_"), api, store))
         return
     if command.args == "human":  # с сайта: ассистент не нашёл ответа
         await human_menu(message, state, handoff)
         return
-    await message.answer(texts.ASK_STAGE, reply_markup=ui.stage_keyboard())
+    if ui.app_url():
+        await open_app(message, state)
+    else:
+        await message.answer(texts.ASK_STAGE, reply_markup=ui.stage_keyboard())
+
+
+@menu.message(Command("app"))
+@menu.message(F.text == texts.BTN_APP)
+async def open_app(message: Message, state: FSMContext) -> None:
+    await state.set_state(None)
+    here = [[ui.button(texts.BTN_MATCH, "stages")], [ui.button(texts.BTN_PROGRAMS, "programs"), ui.button(texts.BTN_REMINDERS, "reminders")]]
+    await message.answer(texts.APP_OPEN if ui.app_url() else texts.APP_HERE, reply_markup=ui.rows(*ui.app_rows(), *here))
 
 
 @menu.message(F.text == texts.BTN_MATCH)
@@ -153,7 +166,7 @@ async def show_program(callback: CallbackQuery, api: ApiClient, store: Store) ->
 
 @menu.message(Command("help"))
 async def show_help(message: Message) -> None:
-    await message.answer(texts.HELP, reply_markup=ui.MENU)
+    await message.answer(texts.HELP, reply_markup=ui.menu())
 
 
 # --- Личные данные ---
@@ -202,6 +215,13 @@ async def reminders(message: Message, state: FSMContext, api: ApiClient, store: 
     await message.answer(text, reply_markup=keyboard)
 
 
+@menu.callback_query(F.data.in_({"reminders", "topics"}))
+async def reminders_button(callback: CallbackQuery, api: ApiClient, store: Store) -> None:
+    user = await store.get_user(callback.from_user.id)
+    await ui.edit(callback, *(ui.topics_view(user) if callback.data == "topics" else ui.reminders_view(user, await api.programs())))
+    await callback.answer()
+
+
 def turn_off(user: User) -> None:
     user.topics, user.frequency, user.waitlist, user.similar = set(), None, set(), False
 
@@ -230,7 +250,8 @@ async def change_reminders(callback: CallbackQuery, api: ApiClient, store: Store
         turn_off(user)
         note = texts.REMINDERS_STOPPED
     await store.save_user(user)
-    await ui.edit(callback, *ui.reminders_view(user, await api.programs()))
+    # Темы отмечают на отдельном экране, остальное — на главном.
+    await ui.edit(callback, *(ui.topics_view(user) if action == "sub" else ui.reminders_view(user, await api.programs())))
     await callback.answer(note)
 
 
@@ -274,7 +295,7 @@ async def answer_similar(callback: CallbackQuery, store: Store) -> None:
 @menu.message(Command("cancel"))
 async def cancel(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(texts.CANCELLED, reply_markup=ui.MENU)
+    await message.answer(texts.CANCELLED, reply_markup=ui.menu())
 
 
 @menu.callback_query(F.data.startswith("cancel:"))
@@ -289,14 +310,14 @@ async def cancel_button(callback: CallbackQuery, state: FSMContext) -> None:
             await callback.message.edit_reply_markup(reply_markup=None)
 
 
-@menu.message(F.text == texts.BTN_ASK)
+@menu.message(F.text.in_({texts.BTN_ASK, "Спросить про программы"}))
 async def ask_menu(message: Message, state: FSMContext) -> None:
     await state.set_state(None)
     await message.answer(texts.ASK_QUESTION, reply_markup=ui.rows(
         *[[ui.button(q, f"ask:{i}")] for i, q in enumerate(texts.SAMPLE_QUESTIONS)], [ui.button(texts.PROGRAMS_ALL, "programs")]))
 
 
-@menu.message(F.text == texts.BTN_REVIEW)
+@menu.message(F.text.in_({texts.BTN_REVIEW, "Разобрать идею или презентацию"}))
 async def review_menu(message: Message, state: FSMContext, api: ApiClient) -> None:
     await state.set_state(None)
     service = await api.ai_service()
@@ -331,7 +352,7 @@ async def expert_button(callback: CallbackQuery, state: FSMContext) -> None:
     await expert_menu(callback.message, state)
 
 
-@menu.message(F.text == texts.BTN_HUMAN)
+@menu.message(F.text.in_({texts.BTN_HUMAN, "Связаться с человеком"}))
 async def human_menu(message: Message, state: FSMContext, handoff: Handoff) -> None:
     if not handoff.enabled:
         await state.set_state(None)
@@ -440,6 +461,7 @@ async def answer_question(message: Message, question: str, state: FSMContext, ap
     await message.bot.send_chat_action(message.chat.id, "typing")
     answer = await api.ask(question, user.profile)
     if answer.needs_handoff:
+        await store.add_gap(ui.shorten(hide_contacts(question), 200), dt.datetime.now(MOSCOW).date())  # для сводки Офиса, без автора
         sent = await handoff.send(user, question, history)
         await message.answer(texts.HANDOFF_AUTO if sent else texts.NO_ANSWER_OFFLINE,
                              reply_markup=ui.rows([ui.button(texts.PROGRAMS_ALL, "programs")]))
@@ -463,4 +485,4 @@ async def free_question(message: Message, state: FSMContext, api: ApiClient, sto
 
 @dialogs.message()
 async def unknown(message: Message) -> None:
-    await message.answer(texts.NOT_UNDERSTOOD, reply_markup=ui.MENU)
+    await message.answer(texts.NOT_UNDERSTOOD, reply_markup=ui.menu())

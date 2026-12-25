@@ -1,21 +1,24 @@
-import type { Answer, Config, Match, Profile, Program } from './types';
+import type { Answer, Config, Match, Me, OfficeStats, Profile, Program, ScreeningResult } from './types';
+import { initData } from './telegram';
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(message: string, readonly status = 0) { super(message); }
+}
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(path: string, options?: RequestInit, timeout = 35000): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       ...options,
       headers: { 'Content-Type': 'application/json', ...options?.headers },
-      signal: AbortSignal.timeout(35000),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch {
     throw new ApiError('Не удалось связаться с сервисом. Проверьте соединение и попробуйте ещё раз.');
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new ApiError(typeof body?.detail === 'string' ? body.detail : 'Сервис временно недоступен. Попробуйте ещё раз.');
+    throw new ApiError(typeof body?.detail === 'string' ? body.detail : 'Сервис временно недоступен. Попробуйте ещё раз.', response.status);
   }
   return response.json() as Promise<T>;
 }
@@ -25,4 +28,9 @@ export const api = {
   config: () => request<Config>('/config'),
   recommend: (profile: Profile) => request<{ matches: Match[]; mode: 'demo' | 'live' }>('/recommendations', { method: 'POST', body: JSON.stringify(profile) }),
   answer: (question: string, profile: Profile | null) => request<Answer>('/chat', { method: 'POST', body: JSON.stringify({ question, profile }) }),
+  me: () => request<Me>('/me', { headers: { 'X-Telegram-Init-Data': initData } }),
+  saveMe: (change: Partial<Me>) => request<Me>('/me', { method: 'PATCH', body: JSON.stringify(change), headers: { 'X-Telegram-Init-Data': initData } }),
+  officeStats: (code: string) => request<OfficeStats>('/office/stats', { headers: { 'X-Office-Code': code } }),
+  /** Без файла — условные заявки для показа. */
+  screen: (code: string, file: File | null) => request<ScreeningResult>(`/office/applications${file ? '' : '/sample'}`, { method: 'POST', body: file, headers: { 'X-Office-Code': code, 'Content-Type': 'text/csv' } }, 90000),
 };

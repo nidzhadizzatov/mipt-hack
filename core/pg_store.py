@@ -9,7 +9,7 @@ import asyncpg
 from core.models import PostAnalysis
 from core.reminders import User
 from core.security import Vault
-from core.store import DRAFT_DAYS, EXPERT, USER, ChannelPost, Expert, Queued, StaffAnswer, StoredPost
+from core.store import DRAFT_DAYS, EXPERT, GAP_DAYS, USER, ChannelPost, Expert, Queued, StaffAnswer, StoredPost
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, data TEXT NOT NULL);
@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS answers (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, date DATE NOT NULL,
     approved BOOLEAN NOT NULL DEFAULT FALSE);
 CREATE TABLE IF NOT EXISTS channel_posts (id BIGINT PRIMARY KEY, date DATE NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gaps (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, question TEXT NOT NULL, date DATE NOT NULL);
 """
 SCHEMA_LOCK = 20261226  # бот и API создают таблицы при запуске, вместе они бы столкнулись
 
@@ -116,3 +117,10 @@ class PostgresStore:
 
     async def list_channel_posts(self) -> list[ChannelPost]:
         return [ChannelPost(*row) for row in await self._db.fetch("SELECT id, date, text FROM channel_posts ORDER BY id")]
+
+    async def add_gap(self, question: str, date: dt.date) -> None:
+        await self._db.execute("DELETE FROM gaps WHERE date < $1", date - dt.timedelta(days=GAP_DAYS))
+        await self._db.execute("INSERT INTO gaps (question, date) VALUES ($1, $2)", question, date)
+
+    async def list_gaps(self, limit: int) -> list[str]:
+        return [row[0] for row in await self._db.fetch("SELECT question FROM gaps ORDER BY id DESC LIMIT $1", limit)]

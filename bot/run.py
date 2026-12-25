@@ -7,9 +7,9 @@ from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramServerError
-from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats, BotCommandScopeChat
+from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats, BotCommandScopeChat, MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
-from bot import texts
+from bot import texts, ui
 from bot.api import ApiClient
 from bot.app import build_dispatcher
 from bot.channel_sync import ChannelSync
@@ -19,20 +19,18 @@ logger = logging.getLogger(__name__)
 RETRY_AFTER = 15
 
 STUDENT_COMMANDS = [
-    BotCommand(command="start", description="Подобрать программу"),
-    BotCommand(command="programs", description="Все программы"),
-    BotCommand(command="expert", description="Стать экспертом ОСП"),
+    BotCommand(command="start", description="Главное меню"),
+    BotCommand(command="app", description="Программы, подбор и напоминания"),
     BotCommand(command="help", description="Что умеет бот"),
     BotCommand(command="cancel", description="Отменить действие"),
     BotCommand(command="delete", description="Удалить мои данные"),
 ]
 STAFF_COMMANDS = [
+    BotCommand(command="applications", description="Разобрать заявки из таблицы"),
+    BotCommand(command="stats", description="Сводка: кто чего ждёт и что спрашивают"),
+    BotCommand(command="office", description="Код для раздела Офиса на сайте"),
     BotCommand(command="post", description="Разослать новость"),
-    BotCommand(command="match", description="Подобрать эксперта из базы под задачу"),
-    BotCommand(command="experts", description="Выгрузить базу экспертов"),
-    BotCommand(command="answers", description="Ответы сотрудников в базе знаний"),
-    BotCommand(command="simulate_post", description="Проверить рассылку на тестовом посте"),
-    BotCommand(command="admin", description="Как пользоваться служебным чатом"),
+    BotCommand(command="admin", description="Все команды сотрудника"),
 ]
 
 
@@ -40,6 +38,8 @@ async def describe(bot: Bot, staff_chat_id: int | None = None) -> None:
     """Меню команд и текст, который видно до нажатия «Старт». Сбой здесь не должен мешать запуску."""
     try:
         await bot.set_my_commands(STUDENT_COMMANDS, scope=BotCommandScopeAllPrivateChats())
+        app = MenuButtonWebApp(text=texts.APP_BUTTON, web_app=WebAppInfo(url=f"{ui.app_url()}/")) if ui.app_url() else MenuButtonDefault()
+        await bot.set_chat_menu_button(menu_button=app)
         await bot.set_my_description(texts.ABOUT)
         await bot.set_my_short_description(texts.ABOUT_SHORT)
         if staff_chat_id is not None:

@@ -14,6 +14,7 @@ from core.models import PostAnalysis
 from core.reminders import User
 from core.security import Vault
 
+GAP_DAYS = 30  # вопросы без ответа храним месяц, без автора
 DRAFT_DAYS = 7  # ответ, который сотрудник не добавил в базу знаний, дольше не храним
 
 
@@ -78,6 +79,8 @@ class Store(Protocol):
     async def list_answers(self) -> list[StaffAnswer]: ...
     async def save_channel_post(self, post: ChannelPost) -> None: ...
     async def list_channel_posts(self) -> list[ChannelPost]: ...
+    async def add_gap(self, question: str, date: dt.date) -> None: ...
+    async def list_gaps(self, limit: int) -> list[str]: ...
     async def close(self) -> None: ...
 
 
@@ -113,6 +116,7 @@ class SQLiteStore:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL, date TEXT NOT NULL,
                 approved INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS channel_posts (id INTEGER PRIMARY KEY, date TEXT NOT NULL, text TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, date TEXT NOT NULL);
         """)
 
     async def close(self) -> None:
@@ -185,3 +189,10 @@ class SQLiteStore:
     async def list_channel_posts(self) -> list[ChannelPost]:
         return [ChannelPost(row[0], dt.date.fromisoformat(row[1]), row[2]) for row in self._db.execute(
             "SELECT id, date, text FROM channel_posts ORDER BY id")]
+
+    async def add_gap(self, question: str, date: dt.date) -> None:
+        self._db.execute("DELETE FROM gaps WHERE date < ?", ((date - dt.timedelta(days=GAP_DAYS)).isoformat(),))
+        self._db.execute("INSERT INTO gaps (question, date) VALUES (?, ?)", (question, date.isoformat()))
+
+    async def list_gaps(self, limit: int) -> list[str]:
+        return [row[0] for row in self._db.execute("SELECT question FROM gaps ORDER BY id DESC LIMIT ?", (limit,))]

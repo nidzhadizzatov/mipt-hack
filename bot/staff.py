@@ -3,6 +3,7 @@
 import csv
 import datetime as dt
 import io
+import os
 from html import escape
 
 from aiogram import Bot, F, Router
@@ -12,17 +13,19 @@ from aiogram.filters import BaseFilter, Command, CommandObject
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot import texts, ui
-from bot.api import ApiClient
+from bot.api import ApiClient, ApiError
 from bot.delivery import MOSCOW, POST_LIMIT, Publisher, post_summary
 from bot.handoff import Handoff, student_id, student_question
-from core import live
+from core import live, office
 from core.demo import keyword_tags
 from core.matching import rank
+from core.security import internal_key, office_code
 from core.store import Expert, Store
 from core.taxonomy import TOPICS
 
 ANSWERS_SHOWN = 10
 MATCHES_SHOWN = 3
+APPS_SHOWN = 8  # остальное в файле, иначе сообщение не дочитать
 
 
 class StaffChat(BaseFilter):
@@ -70,6 +73,78 @@ async def export_experts(message: Message, store: Store) -> None:
         await message.answer(texts.EXPERTS_EMPTY)
         return
     await message.answer_document(BufferedInputFile(experts_csv(experts), "experts.csv"))
+
+
+# --- M6: первичный разбор заявок ---
+def screening_view(result: office.ScreeningResponse) -> str:
+    blocks = [texts.APPS_TITLE.format(total=len(result.items), scored=result.scored)]
+    if result.synthetic:
+        blocks.append(f"<i>{texts.APPS_SYNTHETIC}</i>")
+    for i, item in enumerate(result.items[:APPS_SHOWN], 1):
+        score = "" if item.average is None else f" · {item.average:g} из 10"
+        lines = [f"<b>{i}. {escape(ui.shorten(item.title, 80))}</b>{score}", escape(ui.shorten(item.summary, 220))]
+        if item.flags:
+            lines.append("Не хватает: " + escape(", ".join(item.flags).lower()))
+        if item.question:
+            lines.append("Спросить: " + escape(ui.shorten(item.question, 160)))
+        blocks.append("\n".join(filter(None, lines)))
+    if not result.scored:
+        blocks.append(texts.APPS_NO_SCORES)
+    elif result.scored < len(result.items):
+        blocks.append(texts.APPS_PARTIAL.format(limit=result.scored))
+    return "\n\n".join([*blocks, texts.APPS_NOTE if result.scored else ""]).strip()
+
+
+async def send_screening(message: Message, api: ApiClient, table: bytes | None) -> None:
+    waiting = await message.answer(texts.APPS_WAIT)
+    try:
+        result = await api.screen_applications(table)
+    except ApiError as error:
+        await message.answer(escape(error.hint) or texts.APPS_FAILED)
+        return
+    finally:
+        await waiting.delete()
+    await message.answer(screening_view(result))
+    await message.answer_document(BufferedInputFile(office.to_csv(result.items), "applications.csv"))
+
+
+@router.message(Command("applications"))
+async def applications(message: Message) -> None:
+    await message.answer(texts.APPS_ASK, reply_markup=ui.rows([ui.button(texts.APPS_SAMPLE, "apps:sample")]))
+
+
+@router.callback_query(F.data == "apps:sample")
+async def applications_sample(callback: CallbackQuery, api: ApiClient) -> None:
+    await callback.answer()
+    await send_screening(callback.message, api, None)
+
+
+@router.message(F.document.file_name.lower().endswith(".csv"))
+async def applications_table(message: Message, bot: Bot, api: ApiClient) -> None:
+    if (message.document.file_size or 0) > office.MAX_BYTES:
+        await message.answer("Файл больше 1 МБ. Разделите таблицу на части.")
+        return
+    await send_screening(message, api, (await bot.download(message.document, destination=io.BytesIO())).getvalue())
+
+
+@router.message(Command("stats"))
+async def show_stats(message: Message, api: ApiClient, store: Store) -> None:
+    s = await office.stats(store, (await api.programs()).values())
+
+    def block(title: str, counts: list[office.Count]) -> str:
+        return f"<b>{title}</b>\n" + "\n".join(f"{escape(c.label)}: {c.count}" for c in counts) if counts else ""
+
+    await message.answer("\n\n".join(filter(None, (
+        f"<b>Сводка</b>\nЛюдей в боте: {s.users}\nПодписаны на новости: {s.subscribed}\nЭкспертов в базе: {s.experts}\nОтветов в базе знаний: {s.answers}",
+        block("Ждут набор", s.waiting), block("Стадии", s.stages), block("Интересы", s.interests),
+        "<b>На что бот не ответил</b>\n" + "\n".join(f"• {escape(q)}" for q in s.gaps) if s.gaps else ""))))
+
+
+@router.message(Command("office"))
+async def site_code(message: Message) -> None:
+    code = office_code(internal_key(os.getenv("BOT_TOKEN", "").strip()))
+    url = ui.app_url() or (os.getenv("RENDER_EXTERNAL_URL", "").strip() or os.getenv("API_URL", "").strip() or "http://127.0.0.1:8000").rstrip("/")
+    await message.answer(texts.OFFICE_CODE.format(url=f"{url}/#office", code=code) if code else texts.OFFICE_OFF)
 
 
 @router.message(Command("match"))
@@ -199,6 +274,6 @@ async def list_answers(message: Message, store: Store) -> None:
     await message.answer(text, reply_markup=markup)
 
 
-@public.message(Command("admin", "answers", "experts", "match", "post", "simulate_post"))
+@public.message(Command("admin", "answers", "applications", "stats", "office", "experts", "match", "post", "simulate_post"))
 async def staff_only(message: Message) -> None:
     await message.answer(texts.STAFF_ONLY)

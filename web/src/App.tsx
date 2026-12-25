@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUp, Bookmark, Check, LoaderCircle, Menu, Search, X } from 'lucide-react';
+import { ArrowUp, Bell, Bookmark, Check, LayoutGrid, LoaderCircle, Menu, MessageCircle, Sparkles, Search, X } from 'lucide-react';
 import { api } from './api';
-import { stages, topics, type Answer, type Config, type Match, type Profile, type Program, type Stage, type Topic } from './types';
+import Office from './Office';
+import Reminders from './Reminders';
+import { inTelegram } from './telegram';
+import { stages, topics, type Answer, type Config, type Match, type Me, type Profile, type Program, type Stage, type Topic } from './types';
 
 const categories = ['Все', 'Акселерация', 'Гранты', 'Нетворкинг', 'Образование', 'Кейс-чемпионат'];
 const prompts = ['У меня есть идея. С чего начать?', 'Как получить грантовую поддержку?', 'Можно участвовать из другого вуза?', 'Что такое пицца-питч?'];
@@ -88,7 +91,7 @@ function ProfileWizard({ programs, profile, onDone, onBrowse, onOpen, onClose }:
     <div className="wizard-actions"><button className="button button-ghost wizard-back" disabled={loading || step === 1} onClick={() => { setStep(step - 1); setError(''); }}>Назад</button>
       <button className="button button-primary" disabled={step === 1 ? !stage : step === 2 ? !topic || loading : false} onClick={() => { if (step === 1) setStep(2); else if (step === 2) void submit(); else onBrowse(); }}>{loading ? <><LoaderCircle size={18} className="spin" /> Подбираем…</> : <>{step === 1 ? 'Дальше' : step === 2 ? 'Подобрать' : 'К программам'}</>}</button>
     </div>
-    <p className="privacy-note">Ответы хранятся только в этой вкладке.</p>
+    <p className="privacy-note">{inTelegram ? 'Бот запомнит ответы. Удалить: /delete в чате.' : 'Ответы хранятся только в этой вкладке.'}</p>
   </Dialog>;
 }
 
@@ -124,7 +127,10 @@ function Assistant({ chat, profile, onProfile, onContact, onProgram, config }: {
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const container = messagesRef.current;
-    if (messages.length && container) container.scrollTop = container.scrollHeight;
+    if (!messages.length || !container) return;
+    const last = container.lastElementChild!;  // длинный ответ читают с начала, а не с последней строки
+    if (messages[messages.length - 1].role === 'user' || busy) container.scrollTop = container.scrollHeight;
+    else container.scrollTop += last.getBoundingClientRect().top - container.getBoundingClientRect().top - 14;
   }, [messages, busy]);
   const onSubmit = (e: FormEvent) => { e.preventDefault(); void send(question); };
   return <section className="assistant-layout" aria-label="Чат с ассистентом">
@@ -133,13 +139,13 @@ function Assistant({ chat, profile, onProfile, onContact, onProgram, config }: {
       <div className="assistant-suggestions"><h2>Частые вопросы</h2>{prompts.map(p => <button key={p} disabled={busy} onClick={() => { void send(p); panelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' }); }}>{p}</button>)}</div>
       <button className="sidebar-contact" onClick={onContact}><span>Спросить сотрудника<small>Написать в ОСП</small></span></button>
     </aside>
-    <div className="chat-panel" ref={panelRef}><div className="chat-topbar"><img className="assistant-avatar" src="/brand/osp-icon.webp" alt="" /><div><strong>Навигатор ОСП</strong><small>Помощник по программам МФТИ</small></div>{config && <span className="chat-mode">{config.mode === 'live' ? 'Ассистент' : 'Демо'}</span>}</div>
+    <div className="chat-panel" ref={panelRef}><div className="chat-topbar"><img className="assistant-avatar" src="/brand/osp-icon.webp" alt="" /><div><strong>Навигатор ОСП</strong><small>Помощник по программам МФТИ</small></div>{config && config.mode !== 'live' && <span className="chat-mode">Демо</span>}</div>
       <div ref={messagesRef} className="chat-messages" role="log" aria-label="Переписка" aria-live="polite" aria-busy={busy}>
-        {messages.length === 0 ? <div className="chat-welcome"><h2>О чём хотите узнать?</h2><p>Например:</p><div className="chat-quick-prompts">{prompts.slice(0, 3).map(p => <button key={p} onClick={() => void send(p)}>{p}</button>)}</div></div> : messages.map(m => <article key={m.id} className={`chat-message ${m.role} ${m.error ? 'message-error' : ''}`}><span className="message-author">{m.role === 'user' ? 'Вы' : 'Навигатор ОСП'}</span><p>{m.text}</p>{m.answer?.sources.length ? <div className="message-sources">{m.answer.sources.map(s => <a href={s.url} target="_blank" rel="noreferrer" key={s.url}>{s.title}</a>)}</div> : null}{(m.answer?.needs_handoff || m.error) && <button className="message-contact" onClick={onContact}>Задать вопрос сотруднику</button>}</article>)}
+        {messages.length === 0 ? <div className="chat-welcome"><h2>О чём хотите узнать?</h2><p>Например:</p><div className="chat-quick-prompts">{prompts.slice(0, inTelegram ? 4 : 3).map(p => <button key={p} onClick={() => void send(p)}>{p}</button>)}</div></div> : messages.map(m => <article key={m.id} className={`chat-message ${m.role} ${m.error ? 'message-error' : ''}`}><span className="message-author">{m.role === 'user' ? 'Вы' : 'Навигатор ОСП'}</span><p>{m.text}</p>{m.answer?.sources.length ? <div className="message-sources">{m.answer.sources.map(s => <a href={s.url} target="_blank" rel="noreferrer" key={s.url}>{s.title}</a>)}</div> : null}{(m.answer?.needs_handoff || m.error) && <button className="message-contact" onClick={onContact}>Задать вопрос сотруднику</button>}</article>)}
         {busy && <div className="typing-indicator" role="status"><LoaderCircle size={16} className="spin" /> Ищу в материалах ОСП…</div>}
       </div>
       <form className="chat-composer" onSubmit={onSubmit}><label className="sr-only" htmlFor="chat-question">Ваш вопрос ассистенту</label><textarea id="chat-question" value={question} onChange={e => setQuestion(e.target.value)} placeholder="Спросите о программах и возможностях…" maxLength={2000} rows={2} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(question); } }} /><button className="send-button" type="submit" disabled={!question.trim() || busy} aria-label="Отправить вопрос">{busy ? <LoaderCircle size={20} className="spin" /> : <ArrowUp size={21} />}</button></form>
-      <div className="chat-footnote"><span>{!config ? 'Проверяйте условия по ссылке и не пишите секретное.' : config.mode === 'live' ? `Отвечает нейросеть Qwen${config.ai_service ? ` через ${config.ai_service}` : ''}. Проверяйте условия по ссылке и не пишите секретное.` : 'Демо: ответы из сохранённого каталога. Не вводите конфиденциальные данные.'}</span><button onClick={onProgram}>Открыть каталог</button></div>
+      <div className="chat-footnote"><span>{!config ? 'Проверяйте условия по ссылке и не пишите секретное.' : config.mode === 'live' ? `Отвечает ИИ Qwen${config.ai_service ? ` через ${config.ai_service}` : ''}. Сверяйте условия, не пишите секретное.` : 'Демо: ответы из сохранённого каталога. Не вводите конфиденциальные данные.'}</span>{inTelegram ? <button onClick={onContact}>Спросить сотрудника</button> : <button onClick={onProgram}>Открыть каталог</button>}</div>
     </div>
   </section>;
 }
@@ -150,7 +156,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
-  const [view, setView] = useState(location.hash === '#assistant' ? 'assistant' : 'programs');
+  const [view, setView] = useState(location.hash === '#assistant' ? 'assistant' : location.hash === '#office' ? 'office' : inTelegram && location.hash === '#reminders' ? 'reminders' : 'programs');
   const [mobileMenu, setMobileMenu] = useState(false);
   const [category, setCategory] = useState('Все');
   const [search, setSearch] = useState('');
@@ -176,6 +182,8 @@ export default function App() {
     const onHash = () => {
       setMobileMenu(false);
       if (location.hash === '#assistant') setView('assistant');
+      else if (location.hash === '#office') { setView('office'); window.scrollTo({ top: 0, behavior: 'instant' }); }
+      else if (inTelegram && location.hash === '#reminders') { setView('reminders'); window.scrollTo({ top: 0, behavior: 'instant' }); }
       else if (['', '#programs', '#how-it-works'].includes(location.hash)) setView('programs');  // #main — ссылка внутри текущей страницы
     };
     addEventListener('hashchange', onHash);
@@ -200,10 +208,24 @@ export default function App() {
   }, [view, loading]);
   const chat = useChat(profile);
 
+  // В Telegram напоминания, лист ожидания и профиль общие с ботом.
+  const [me, setMe] = useState<Me | null>(null);
+  const [meError, setMeError] = useState('');
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const applyMe = (value: Me) => { setMe(value); setMeError(''); };
+  useEffect(() => {
+    if (inTelegram) api.me().then(value => { applyMe(value); if (value.profile) setProfile(p => p ?? value.profile); }).catch(e => setMeError((e as Error).message));
+  }, []);
+  const changeMe = (change: Partial<Me>) => {
+    setMe(value => value && { ...value, ...change });  // показываем сразу, сохраняем по очереди
+    saving.current = saving.current.then(() => api.saveMe(change)).then(() => setMeError(''))
+      .catch(e => api.me().then(setMe, () => undefined).finally(() => setMeError(`Не сохранилось. ${(e as Error).message}`)));
+  };
+
   const openAssistant = () => { location.hash = 'assistant'; setView('assistant'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const openCatalog = () => { location.hash = 'programs'; setView('programs'); requestAnimationFrame(() => document.getElementById('programs')?.scrollIntoView({ behavior: 'smooth' })); };
   const toggleSave = (id: string) => setSaved(previous => { const next = previous.includes(id) ? previous.filter(s => s !== id) : [...previous, id]; saveLocal('osp-saved', next); return next; });
-  const setUserProfile = (p: Profile, m: Match[]) => { setProfile(p); setMatches(m); try { sessionStorage.setItem('osp-profile', JSON.stringify(p)); } catch { /* Optional. */ } };
+  const setUserProfile = (p: Profile, m: Match[]) => { setProfile(p); if (inTelegram) changeMe({ profile: p }); setMatches(m); try { sessionStorage.setItem('osp-profile', JSON.stringify(p)); } catch { /* Optional. */ } };
   const recommendedIds = matches.map(m => m.program_id);
   const filtered = programs.filter(p => (category === 'Все' || p.category === category) && (!onlySaved || saved.includes(p.id)) && (!onlyRecommended || recommendedIds.includes(p.id)) && `${p.title} ${p.description} ${p.category}`.toLowerCase().includes(search.toLowerCase().trim()));
   const clearFilters = () => { setCategory('Все'); setSearch(''); setOnlySaved(false); setOnlyRecommended(false); };
@@ -211,7 +233,7 @@ export default function App() {
 
   return <>
     <a className="skip-link" href="#main">Перейти к содержимому</a>
-    <div className={`hero-shell ${view === 'assistant' ? 'compact-shell' : ''}`}>
+    <div className={`hero-shell ${view !== 'programs' ? 'compact-shell' : ''}`}>
       <header className="header"><a className="brand" href="#" aria-label="Навигатор ОСП МФТИ — главная"><img src="/brand/osp-logo.svg" width="229" height="58" alt="Офис студенческого предпринимательства МФТИ" /></a>
         <nav className={mobileMenu ? 'nav mobile-open' : 'nav'} aria-label="Основная навигация" onClick={() => setMobileMenu(false)}><a href="#programs" className={view === 'programs' ? 'active' : ''} onClick={() => setView('programs')}>Программы</a><a href="#assistant" className={view === 'assistant' ? 'active' : ''} onClick={openAssistant}>Задать вопрос</a><a href="#how-it-works" onClick={() => setView('programs')}>Как это работает</a></nav>
         <div className="header-actions">{telegramButton('header-telegram', 'Telegram-бот')}<button className="button button-primary header-ask" onClick={() => setWizardOpen(true)}>Подобрать программу</button><button className="icon-button mobile-toggle" onClick={() => setMobileMenu(!mobileMenu)} aria-label={mobileMenu ? 'Закрыть меню' : 'Открыть меню'} aria-expanded={mobileMenu}>{mobileMenu ? <X size={23} /> : <Menu size={23} />}</button></div>
@@ -220,7 +242,7 @@ export default function App() {
     </div>
 
     <main id="main" tabIndex={-1}>
-      {view === 'assistant' ? <div className="content-container"><div className="assistant-breadcrumb"><a href="#programs" onClick={openCatalog}>Программы</a><span aria-hidden="true">/</span><span>Вопрос</span></div><Assistant chat={chat} profile={profile} onProfile={() => setWizardOpen(true)} onContact={() => setContactOpen(true)} onProgram={openCatalog} config={config} /></div> : <>
+      {view === 'assistant' ? <div className="content-container"><div className="assistant-breadcrumb"><a href="#programs" onClick={openCatalog}>Программы</a><span aria-hidden="true">/</span><span>Вопрос</span></div><Assistant chat={chat} profile={profile} onProfile={() => setWizardOpen(true)} onContact={() => setContactOpen(true)} onProgram={openCatalog} config={config} /></div> : view === 'office' ? <div className="content-container"><Office /></div> : view === 'reminders' ? <div className="content-container"><Reminders me={me} topics={config?.topics ?? {}} programs={programs} error={meError || (loadError && !config ? loadError : '')} onChange={changeMe} /></div> : <>
         <section className="catalog content-container" id="programs" aria-labelledby="catalog-title"><div className="section-heading"><h2 id="catalog-title">Программы</h2></div>
           {profile && <div className="profile-strip"><span>Ваш профиль: <strong>{stages.find(s => s.id === profile.stage)?.label}</strong> · {topics.find(t => t.id === profile.topic)?.label}</span><button onClick={() => setWizardOpen(true)}>Изменить</button></div>}
           <div className="catalog-toolbar"><div className="category-tabs" ref={tabsRef} role="group" aria-label="Категория программы">{categories.map(c => <button key={c} className={category === c ? 'selected' : ''} aria-pressed={category === c} onClick={() => setCategory(c)}>{c}</button>)}</div><label className="catalog-search"><Search size={18} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Найти программу" aria-label="Поиск программ" />{search && <button className="icon-button" onClick={() => setSearch('')} aria-label="Очистить поиск"><X size={15} /></button>}</label></div>
@@ -237,10 +259,16 @@ export default function App() {
       </>}
     </main>
 
-    <footer className="footer content-container"><div className="footer-top"><div className="footer-logos"><img src="/brand/osp-white.webp" width="754" height="192" alt="Офис студенческого предпринимательства" /><img src="/brand/mipt-white.webp" width="543" height="168" alt="МФТИ" /></div><button className="button button-white" onClick={() => setContactOpen(true)}>Написать в ОСП</button></div><div className="footer-bottom"><span>Долгопрудный, Институтский переулок, 9</span><a href="mailto:inc@mipt.ru">inc@mipt.ru</a><a href="https://inc.mipt.ru/" target="_blank" rel="noreferrer">Сайт ОСП</a><span className="footer-demo">Прототип · хакатон 2026</span></div></footer>
+    {(!inTelegram || view === 'programs') && <footer className="footer content-container"><div className="footer-top"><div className="footer-logos"><img src="/brand/osp-white.webp" width="754" height="192" alt="Офис студенческого предпринимательства" /><img src="/brand/mipt-white.webp" width="543" height="168" alt="МФТИ" /></div><button className="button button-white" onClick={() => setContactOpen(true)}>Написать в ОСП</button></div><div className="footer-bottom"><span>Долгопрудный, Институтский переулок, 9</span><a href="mailto:inc@mipt.ru">inc@mipt.ru</a><a href="https://inc.mipt.ru/" target="_blank" rel="noreferrer">Сайт ОСП</a><a href="#office">Для сотрудников</a><span className="footer-demo">Прототип · хакатон 2026</span></div></footer>}
 
+    {inTelegram && <nav className="app-tabs" aria-label="Разделы">
+      <a href="#programs" className={view === 'programs' ? 'active' : ''} onClick={() => setView('programs')}><LayoutGrid size={22} />Программы</a>
+      <button onClick={() => setWizardOpen(true)}><Sparkles size={22} />Подбор</button>
+      <a href="#reminders" className={view === 'reminders' ? 'active' : ''}><Bell size={22} />Напоминания</a>
+      <a href="#assistant" className={view === 'assistant' ? 'active' : ''}><MessageCircle size={22} />Вопрос</a>
+    </nav>}
     {wizardOpen && <ProfileWizard profile={profile} programs={programs} onClose={() => setWizardOpen(false)} onDone={setUserProfile} onBrowse={() => { setWizardOpen(false); clearFilters(); setOnlyRecommended(matches.length > 0); openCatalog(); }} onOpen={program => { setWizardOpen(false); setActiveProgram(program); }} />}
-    {activeProgram && <Dialog title={activeProgram.title} onClose={() => setActiveProgram(null)} wide><div className="program-detail-image"><img src={activeProgram.image} alt="" /><span className="detail-category">{activeProgram.category}</span></div><div className="program-detail-copy"><h2>{activeProgram.title}</h2><p className="detail-description">{activeProgram.details}</p><dl className="detail-facts"><div><dt>Для кого</dt><dd>{activeProgram.audience}</dd></div><div><dt>Формат</dt><dd>{activeProgram.format}</dd></div><div><dt>Набор</dt><dd>{activeProgram.status_label}</dd></div></dl><div className="detail-actions"><a className="button button-primary" href={activeProgram.source.url} target="_blank" rel="noreferrer">На сайт программы</a><button className="button button-outline" onClick={() => { setActiveProgram(null); openAssistant(); }}>Задать вопрос</button>{activeProgram.status === 'closed' && (config?.telegram_url ? <a className="button button-outline" href={`${config.telegram_url}?start=wait_${activeProgram.id}`} target="_blank" rel="noreferrer">Сообщить о наборе</a> : <button className="button button-outline" onClick={() => { setActiveProgram(null); setTelegramOpen(true); }}>Сообщить о наборе</button>)}</div><p className="privacy-note">По данным ОСП на 24 декабря 2026</p></div></Dialog>}
+    {activeProgram && <Dialog title={activeProgram.title} onClose={() => setActiveProgram(null)} wide><div className="program-detail-image"><img src={activeProgram.image} alt="" /><span className="detail-category">{activeProgram.category}</span></div><div className="program-detail-copy"><h2>{activeProgram.title}</h2><p className="detail-description">{activeProgram.details}</p><dl className="detail-facts"><div><dt>Для кого</dt><dd>{activeProgram.audience}</dd></div><div><dt>Формат</dt><dd>{activeProgram.format}</dd></div><div><dt>Набор</dt><dd>{activeProgram.status_label}</dd></div></dl><div className="detail-actions"><a className="button button-primary" href={activeProgram.source.url} target="_blank" rel="noreferrer">На сайт программы</a><button className="button button-outline" onClick={() => { setActiveProgram(null); openAssistant(); }}>Задать вопрос</button>{activeProgram.status === 'closed' && (me ? <button className="button button-outline" aria-pressed={me.waitlist.includes(activeProgram.id)} onClick={() => changeMe({ waitlist: me.waitlist.includes(activeProgram.id) ? me.waitlist.filter(id => id !== activeProgram.id) : [...me.waitlist, activeProgram.id] })}>{me.waitlist.includes(activeProgram.id) ? '✓ Вы ждёте набор' : 'Сообщить о наборе'}</button> : config?.telegram_url ? <a className="button button-outline" href={`${config.telegram_url}?start=wait_${activeProgram.id}`} target="_blank" rel="noreferrer">Сообщить о наборе</a> : <button className="button button-outline" onClick={() => { setActiveProgram(null); setTelegramOpen(true); }}>Сообщить о наборе</button>)}</div><p className="privacy-note">По данным ОСП на 24 декабря 2026</p></div></Dialog>}
     {contactOpen && <Dialog title="Связаться с ОСП" onClose={() => setContactOpen(false)}><h2>Написать в ОСП</h2><p className="dialog-description">Сотрудники помогут, если в материалах нет ответа или вопрос касается вашего проекта.</p>{config?.telegram_url && <a className="button button-primary contact-bot" href={`${config.telegram_url}?start=human`} target="_blank" rel="noreferrer">Спросить через Telegram-бота</a>}<a className="contact-email" href="mailto:inc@mipt.ru"><span>inc@mipt.ru</span></a><p className="contact-address">МФТИ, Долгопрудный<br />Институтский переулок, д. 9</p><p className="privacy-note">{config?.telegram_url ? 'Бот передаст вопрос сотруднику и пришлёт ответ. ' : ''}Переписка отсюда не передаётся, поэтому напишите вопрос заново.</p></Dialog>}
     {telegramOpen && <Dialog title="ОСП в Telegram" onClose={() => setTelegramOpen(false)}><h2>ОСП в Telegram</h2><p className="dialog-description">{config?.telegram_url ? 'Откройте бота, чтобы пройти подбор и задать вопрос о программах.' : 'Telegram-бот прототипа ещё не подключён. Анонсы программ и встреч уже можно читать в канале ОСП.'}</p>{config?.telegram_url && <a className="button button-primary" href={config.telegram_url} target="_blank" rel="noreferrer">Открыть бота</a>}<a className={`button ${config?.telegram_url ? 'button-outline' : 'button-primary'} telegram-channel-link`} href="https://t.me/phystech_accelerators" target="_blank" rel="noreferrer">Канал ОСП</a><p className="privacy-note">Напоминания в боте по умолчанию выключены.</p></Dialog>}
   </>;
