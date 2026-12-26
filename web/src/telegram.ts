@@ -2,7 +2,8 @@
 const KEY = 'tg-init-data';
 
 function readInitData(): string {
-  const fresh = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');
+  // С кнопки меню Telegram данных не передаёт: тогда человека называет подпись бота в адресе.
+  const fresh = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || new URLSearchParams(location.search).get('k');
   try {
     if (fresh) sessionStorage.setItem(KEY, fresh);  // после перехода по разделам в адресе её уже не будет
     return fresh ?? sessionStorage.getItem(KEY) ?? '';
@@ -24,7 +25,7 @@ function post(eventType: string, eventData: object = {}) {
 export function startTelegram() {
   if (!inTelegram) return;
   document.documentElement.classList.add('in-telegram');
-  if (location.hash.includes('tgWebAppData')) history.replaceState(null, '', location.pathname + location.search);
+  if (/tgWebApp/.test(location.hash) || /[?&]k=/.test(location.search)) history.replaceState(null, '', location.pathname + (/tgWebApp/.test(location.hash) ? '' : location.hash));
   post('web_app_ready');
   post('web_app_expand');
   post('web_app_set_header_color', { color: '#ffffff' });

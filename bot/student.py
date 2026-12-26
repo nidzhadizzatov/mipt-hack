@@ -17,6 +17,7 @@ from bot import texts, ui
 from bot.api import ApiClient, ApiError
 from bot.delivery import MOSCOW
 from bot.handoff import Handoff, hide_contacts
+from core.faq import small_talk
 from core.store import Store
 from core.models import Profile, Program
 from core.reminders import User
@@ -52,7 +53,7 @@ async def remove(message: Message) -> None:
 @menu.message(CommandStart())
 async def start(message: Message, command: CommandObject, state: FSMContext, api: ApiClient, store: Store, handoff: Handoff) -> None:
     await state.clear()
-    await ui.send_card(message, ui.Card("welcome.jpg", texts.WELCOME, ui.rows()), ui.menu())
+    await ui.send_card(message, ui.Card("welcome.jpg", texts.WELCOME, ui.rows()), ui.menu(message.chat.id))
     if (command.args or "").startswith("wait_"):  # переход с карточки программы на сайте
         await message.answer(await join_waitlist(message.chat.id, command.args.removeprefix("wait_"), api, store))
         return
@@ -166,7 +167,7 @@ async def show_program(callback: CallbackQuery, api: ApiClient, store: Store) ->
 
 @menu.message(Command("help"))
 async def show_help(message: Message) -> None:
-    await message.answer(texts.HELP, reply_markup=ui.menu())
+    await message.answer(texts.HELP, reply_markup=ui.menu(message.chat.id))
 
 
 # --- Личные данные ---
@@ -223,11 +224,11 @@ async def reminders_button(callback: CallbackQuery, api: ApiClient, store: Store
 
 
 def turn_off(user: User) -> None:
-    user.topics, user.frequency, user.waitlist, user.similar = set(), None, set(), False
+    user.topics, user.frequency, user.waitlist, user.similar, user.offers = set(), None, set(), False, False
 
 
 @menu.callback_query(F.data == "offer:yes")
-@menu.callback_query(F.data.startswith(("sub:", "freq:", "unwait:", "similar:toggle", "forget:", "stop:")))
+@menu.callback_query(F.data.startswith(("sub:", "freq:", "unwait:", "similar:toggle", "offers:toggle", "forget:", "stop:")))
 async def change_reminders(callback: CallbackQuery, api: ApiClient, store: Store) -> None:
     action, value = callback.data.split(":")
     user = await store.get_user(callback.from_user.id)
@@ -243,6 +244,9 @@ async def change_reminders(callback: CallbackQuery, api: ApiClient, store: Store
         note = texts.WAIT_LEFT
     elif action == "similar":
         user.similar = not user.similar
+    elif action == "offers":
+        user.offers = not user.offers
+        note = texts.OFFERS_ON if user.offers else None
     elif action == "forget":
         user.liked, user.disliked = set(), set()
         note = texts.FORGOTTEN
@@ -295,7 +299,7 @@ async def answer_similar(callback: CallbackQuery, store: Store) -> None:
 @menu.message(Command("cancel"))
 async def cancel(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(texts.CANCELLED, reply_markup=ui.menu())
+    await message.answer(texts.CANCELLED, reply_markup=ui.menu(message.chat.id))
 
 
 @menu.callback_query(F.data.startswith("cancel:"))
@@ -452,6 +456,9 @@ async def ask_human(message: Message, state: FSMContext, store: Store, handoff: 
 
 # --- M1: свободный вопрос ---
 async def answer_question(message: Message, question: str, state: FSMContext, api: ApiClient, store: Store, handoff: Handoff) -> None:
+    if reply := small_talk(question):
+        await message.answer(reply)
+        return
     if len(question) > QUESTION_LIMIT:
         await message.answer(texts.TOO_LONG.format(limit=QUESTION_LIMIT))
         return
@@ -485,4 +492,4 @@ async def free_question(message: Message, state: FSMContext, api: ApiClient, sto
 
 @dialogs.message()
 async def unknown(message: Message) -> None:
-    await message.answer(texts.NOT_UNDERSTOOD, reply_markup=ui.menu())
+    await message.answer(texts.NOT_UNDERSTOOD, reply_markup=ui.menu(message.chat.id))

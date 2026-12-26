@@ -11,6 +11,7 @@ from typing import Protocol
 from pydantic import TypeAdapter
 
 from core.models import PostAnalysis
+from core.offers import Offer, OfferDraft
 from core.reminders import User
 from core.security import Vault
 
@@ -81,9 +82,15 @@ class Store(Protocol):
     async def list_channel_posts(self) -> list[ChannelPost]: ...
     async def add_gap(self, question: str, date: dt.date) -> None: ...
     async def list_gaps(self, limit: int) -> list[str]: ...
+    async def add_offer(self, data: OfferDraft, date: dt.date) -> Offer: ...
+    async def get_offer(self, offer_id: int) -> Offer | None: ...
+    async def list_offers(self, limit: int) -> list[Offer]: ...
+    async def count_offer(self, offer_id: int, *, sent: int = 0, interested: int = 0) -> None: ...
+    async def delete_offer(self, offer_id: int) -> None: ...
     async def close(self) -> None: ...
 
 
+OFFER_COLUMNS = "id, data, date, sent, interested"
 USER, EXPERT = TypeAdapter(User), TypeAdapter(Expert)
 
 
@@ -117,6 +124,9 @@ class SQLiteStore:
                 approved INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS channel_posts (id INTEGER PRIMARY KEY, date TEXT NOT NULL, text TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, date TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS offers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL, date TEXT NOT NULL,
+                sent INTEGER NOT NULL DEFAULT 0, interested INTEGER NOT NULL DEFAULT 0);
         """)
 
     async def close(self) -> None:
@@ -196,3 +206,24 @@ class SQLiteStore:
 
     async def list_gaps(self, limit: int) -> list[str]:
         return [row[0] for row in self._db.execute("SELECT question FROM gaps ORDER BY id DESC LIMIT ?", (limit,))]
+
+    async def add_offer(self, data: OfferDraft, date: dt.date) -> Offer:
+        cursor = self._db.execute("INSERT INTO offers (data, date) VALUES (?, ?)", (data.model_dump_json(), date.isoformat()))
+        return Offer(cursor.lastrowid, data, date)
+
+    async def get_offer(self, offer_id: int) -> Offer | None:
+        row = self._db.execute(f"SELECT {OFFER_COLUMNS} FROM offers WHERE id = ?", (offer_id,)).fetchone()
+        return self._offer(row) if row else None
+
+    async def list_offers(self, limit: int) -> list[Offer]:
+        return [self._offer(row) for row in self._db.execute(f"SELECT {OFFER_COLUMNS} FROM offers ORDER BY id DESC LIMIT ?", (limit,))]
+
+    @staticmethod
+    def _offer(row: tuple) -> Offer:
+        return Offer(row[0], OfferDraft.model_validate_json(row[1]), dt.date.fromisoformat(row[2]), row[3], row[4])
+
+    async def count_offer(self, offer_id: int, *, sent: int = 0, interested: int = 0) -> None:
+        self._db.execute("UPDATE offers SET sent = sent + ?, interested = interested + ? WHERE id = ?", (sent, interested, offer_id))
+
+    async def delete_offer(self, offer_id: int) -> None:
+        self._db.execute("DELETE FROM offers WHERE id = ?", (offer_id,))

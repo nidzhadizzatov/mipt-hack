@@ -8,7 +8,7 @@ from aiogram.client.session.base import BaseSession
 from aiogram.types import Chat, File, Message, Update, User
 
 from backend.app import create_app
-from bot import expert, staff as staff_module, student
+from bot import expert, offers, staff as staff_module, student
 from bot.api import ApiClient
 from bot.app import build_dispatcher
 from core.store import SQLiteStore
@@ -48,7 +48,7 @@ class Harness:
         self.store = SQLiteStore(":memory:")
         self.api = api or ApiClient("http://test", httpx.ASGITransport(create_app(Settings())))
         # Роутеры — синглтоны модулей; в тестах диспетчеров несколько, поэтому отвязываем их от прошлого.
-        for router in (staff_module.router, staff_module.public, student.menu, student.dialogs, expert.router):
+        for router in (staff_module.router, staff_module.public, student.menu, student.dialogs, expert.router, offers.router):
             router._parent_router = None
         self.dp = build_dispatcher(self.bot, self.api, self.store, staff)
         self.n = 0

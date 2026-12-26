@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Download, LoaderCircle, Upload } from 'lucide-react';
 import { api, ApiError } from './api';
+import Offers from './Offers';
 import type { Count, OfficeStats, Screening, ScreeningResult } from './types';
 
 const CODE = 'osp-office-code';
@@ -54,7 +55,7 @@ function Applications({ code }: { code: string }) {
   </section>;
 }
 
-export default function Office() {
+export default function Office({ topics }: { topics: Record<string, string> }) {
   const [code, setCode] = useState(savedCode);
   const [draft, setDraft] = useState('');
   const [stats, setStats] = useState<OfficeStats | null>(null);
@@ -69,13 +70,14 @@ export default function Office() {
   useEffect(() => { if (code) void open(code); }, []);  // код уже вводили в этой вкладке
   const onSubmit = (e: FormEvent) => { e.preventDefault(); if (draft.trim() && !busy) void open(draft.trim()); };
 
-  if (!stats) return <section className="office-login"><h1>Раздел Офиса</h1><p>Для сотрудников ОСП: разбор заявок и сводка по боту. Код пришлёт бот по команде /office в служебном чате.</p>
+  if (!stats) return <section className="office-login"><h1>Раздел Офиса</h1><p>Для сотрудников ОСП: разбор заявок, предложения компаний и сводка по боту. Код пришлёт бот по команде /office в служебном чате.</p>
     <form onSubmit={onSubmit}><label className="sr-only" htmlFor="office-code">Код доступа</label><input id="office-code" type="password" autoComplete="off" placeholder="Код доступа" value={draft} onChange={e => setDraft(e.target.value)} /><button className="button button-primary" disabled={busy || !draft.trim()}>{busy ? 'Проверяю…' : 'Войти'}</button></form>
     {error && <p role="alert" className="form-error">{error}</p>}</section>;
 
   const totals: [string, number][] = [['Людей в боте', stats.users], ['Подписаны на новости', stats.subscribed], ['Экспертов в базе', stats.experts], ['Ответов в базе знаний', stats.answers]];
   return <div className="office"><div className="office-title"><h1>Раздел Офиса</h1><button className="button button-ghost" onClick={() => { saveCode(''); setCode(''); setDraft(''); setStats(null); }}>Выйти</button></div>
     <Applications code={code} />
+    <Offers code={code} topics={topics} />
     <section className="office-block"><div className="office-title"><h2>Сводка по боту</h2><button className="button button-ghost" disabled={busy} onClick={() => void open(code)}>Обновить</button></div>
       {error && <p role="alert" className="form-error">{error}</p>}
       <dl className="office-totals">{totals.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>

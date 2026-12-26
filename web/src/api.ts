@@ -1,4 +1,4 @@
-import type { Answer, Config, Match, Me, OfficeStats, Profile, Program, ScreeningResult } from './types';
+import type { Answer, Config, Match, Me, OfferDraft, OffersPage, OfficeStats, Profile, Program, ScreeningResult, SentOffer } from './types';
 import { initData } from './telegram';
 
 export class ApiError extends Error {
@@ -31,6 +31,8 @@ export const api = {
   me: () => request<Me>('/me', { headers: { 'X-Telegram-Init-Data': initData } }),
   saveMe: (change: Partial<Me>) => request<Me>('/me', { method: 'PATCH', body: JSON.stringify(change), headers: { 'X-Telegram-Init-Data': initData } }),
   officeStats: (code: string) => request<OfficeStats>('/office/stats', { headers: { 'X-Office-Code': code } }),
+  offers: (code: string) => request<OffersPage>('/office/offers', { headers: { 'X-Office-Code': code } }),
+  sendOffer: (code: string, draft: OfferDraft) => request<SentOffer>('/office/offers', { method: 'POST', body: JSON.stringify(draft), headers: { 'X-Office-Code': code } }, 90000),
   /** Без файла — условные заявки для показа. */
   screen: (code: string, file: File | null) => request<ScreeningResult>(`/office/applications${file ? '' : '/sample'}`, { method: 'POST', body: file, headers: { 'X-Office-Code': code, 'Content-Type': 'text/csv' } }, 90000),
 };

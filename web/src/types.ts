@@ -14,12 +14,15 @@ export interface Answer {
   needs_handoff: boolean; mode: 'demo' | 'live';
 }
 export interface Config { mode: 'demo' | 'live'; telegram_url: string | null; contact_email: string; ai_service: string | null; topics: Record<string, string> }
-export interface Me { topics: string[]; frequency: 'instant' | 'weekly' | 'deadline' | null; similar: boolean; waitlist: string[]; profile: Profile | null }
+export interface Me { topics: string[]; frequency: 'instant' | 'weekly' | 'deadline' | null; similar: boolean; offers: boolean; waitlist: string[]; profile: Profile | null }
 export interface Screening {
   number: number; title: string; summary: string; track: string;
   scores: Record<string, number>; average: number | null; flags: string[]; question: string;
 }
 export interface ScreeningResult { items: Screening[]; scored: number; synthetic: boolean }
+export interface OfferDraft { company: string; title: string; kind: 'job' | 'internship' | 'task'; topic: string; students: string; work_format: 'hybrid' | 'office' | 'remote'; place: string; schedule: string; pay: string; duties: string; skills: string; terms: string }
+export interface SentOffer { company: string; title: string; kind: string; topic: string; date: string; sent: number; interested: number }
+export interface OffersPage { audience: Record<string, number>; offers: SentOffer[] }
 export interface Count { label: string; count: number }
 export interface OfficeStats {
   users: number; subscribed: number; experts: number; answers: number;

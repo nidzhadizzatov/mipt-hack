@@ -141,3 +141,11 @@ def test_person_can_delete_everything(harness):
         assert texts_of(await h.tap("delete:yes")) == [texts.DELETED]
         assert not await h.store.list_users() and not await h.store.list_experts()
     asyncio.run(run())
+
+
+def test_app_button_token():
+    from core.security import APP_TOKEN_LIFE, app_token, app_token_user
+    token = app_token("key", 7, now=1000)
+    assert app_token_user("key", token, now=1001) == 7
+    assert app_token_user("key", token.replace("k.7.", "k.8."), now=1001) is None and app_token_user("other", token, now=1001) is None
+    assert app_token_user("key", token, now=1001 + APP_TOKEN_LIFE) is None and app_token_user("", "k.7.1000." + "0" * 64) is None

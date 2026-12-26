@@ -10,10 +10,14 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from aiogram import Bot
+from aiogram.client.default import DefaultBotProperties
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 
+from bot.offers import broadcast
 from core import live
 from core.catalog import load_programs
+from core.faq import small_talk
 from core.demo import DemoExperts, DemoReminder, DemoReviewer
 from core.models import (
     ChatRequest, ChatResponse, Event, ExpertMatch, MatchRequest, MatchResponse, PitchReview,
@@ -23,8 +27,9 @@ from core.models import (
 from core.modules import MLModule
 from core.navigator import Navigator, build_navigator
 from core.reminders import Frequency, User, opened_programs
+from core.offers import OFFERS_SHOWN, OfferDraft, OffersPage, SentOffer, audience, wants
 from core.office import MAX_BYTES, SAMPLE, ScreeningResponse, Stats, check, ordered, parse, stats
-from core.security import INTERNAL_HEADER, OFFICE_HEADER, TELEGRAM_HEADER, RateLimit, office_code, same_key
+from core.security import INTERNAL_HEADER, OFFICE_HEADER, TELEGRAM_HEADER, RateLimit, app_token_user, office_code, same_key
 from core.settings import Settings
 from core.store import open_store
 from core.taxonomy import TOPICS
@@ -46,12 +51,23 @@ class Me(BaseModel):
     topics: set[Tag] = Field(default_factory=set)
     frequency: Frequency | None = None
     similar: bool = False
+    offers: bool = False
     waitlist: set[str] = Field(default_factory=set)
     profile: Profile | None = None
 
     @classmethod
     def of(cls, user: User) -> "Me":
-        return cls(topics=user.topics, frequency=user.frequency, similar=user.similar, waitlist=user.waitlist, profile=user.profile)
+        return cls(topics=user.topics, frequency=user.frequency, similar=user.similar, offers=user.offers, waitlist=user.waitlist, profile=user.profile)
+
+
+def hide_query(record: logging.LogRecord) -> bool:
+    """В адресе приложения лежит личная подпись, в логе ей не место."""
+    if isinstance(record.args, tuple) and len(record.args) == 5:  # формат строки доступа uvicorn
+        record.args = (*record.args[:2], str(record.args[2]).split("?")[0], *record.args[3:])
+    return True
+
+
+logging.getLogger("uvicorn.access").addFilter(hide_query)
 
 
 @asynccontextmanager
@@ -138,6 +154,8 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
         question = request.question.strip()
         if not question:
             raise HTTPException(422, "Напишите вопрос")
+        if reply := small_talk(question):
+            return ChatResponse(text=reply, confidence=1, needs_handoff=False, mode=settings.mode)
         try:
             async with asyncio.timeout(30):
                 answer = await navigator.answer(question, request.profile)
@@ -201,7 +219,9 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
 
     # --- Мини-приложение в Telegram: свои напоминания человек настраивает там же ---
     def telegram_user(init_data: str = Header("", alias=TELEGRAM_HEADER)) -> int:
-        """Кто открыл приложение, говорит подпись Telegram, а не сам запрос."""
+        """Кто открыл приложение, говорит подпись Telegram или бота, а не сам запрос."""
+        if user_id := app_token_user(settings.internal_key, init_data):
+            return user_id
         try:
             data = safe_parse_webapp_init_data(settings.bot_token, init_data) if settings.bot_token else None
         except (ValueError, KeyError, TypeError):
@@ -271,6 +291,35 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
         store = await open_store()
         try:
             return await stats(store, programs)
+        finally:
+            await store.close()
+
+    @app.get("/api/office/offers", response_model=OffersPage, dependencies=[Depends(office_only)])
+    async def office_offers():
+        store = await open_store()
+        try:
+            return OffersPage(audience=audience(await store.list_users()), offers=[SentOffer.of(o) for o in await store.list_offers(OFFERS_SHOWN)])
+        finally:
+            await store.close()
+
+    @app.post("/api/office/offers", response_model=SentOffer, dependencies=[Depends(office_only)])
+    async def send_offer(draft: OfferDraft):
+        """Запрос компании уходит тем, кто включил предложения и подходит по сфере."""
+        if not settings.bot_token:
+            raise HTTPException(503, "Бот не подключён, отправить некому.")
+        store = await open_store()
+        try:
+            users = [u for u in await store.list_users() if wants(u, draft.topic)]
+            if not users:
+                raise HTTPException(422, "Пока никому не подходит. Выберите другую сферу.")
+            offer = await store.add_offer(draft, dt.date.today())
+            async with Bot(settings.bot_token, default=DefaultBotProperties(parse_mode="HTML", link_preview_is_disabled=True)) as bot:
+                delivered = await broadcast(bot, offer, users)
+            if not delivered:
+                await store.delete_offer(offer.id)
+                raise HTTPException(503, "Предложение никому не дошло. Попробуйте ещё раз.")
+            await store.count_offer(offer.id, sent=delivered)
+            return SentOffer.of(await store.get_offer(offer.id))
         finally:
             await store.close()
 

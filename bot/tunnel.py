@@ -15,7 +15,7 @@ from bot.__main__ import main
 
 logger = logging.getLogger(__name__)
 LOCAL = Path(__file__).resolve().parents[1] / "tools" / "cloudflared.exe"
-WAIT = 60
+WAIT, ATTEMPTS = 40, 3  # Cloudflare иногда не выдаёт адрес с первого раза
 
 
 async def public_url(process: asyncio.subprocess.Process) -> str:
@@ -36,32 +36,46 @@ async def drain(process: asyncio.subprocess.Process) -> None:
     logger.error("Tunnel is closed: restart python -m bot.tunnel")
 
 
+async def stop(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        process.terminate()
+        await process.wait()
+
+
+async def open_tunnel(program: str) -> tuple[asyncio.subprocess.Process, str] | None:
+    for attempt in range(1, ATTEMPTS + 1):
+        process = await asyncio.create_subprocess_exec(
+            program, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://127.0.0.1:8000",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        try:
+            return process, await asyncio.wait_for(public_url(process), WAIT)
+        except (TimeoutError, RuntimeError) as error:
+            logger.warning("No tunnel, attempt %s of %s: %s", attempt, ATTEMPTS, type(error).__name__)
+            await stop(process)
+        except asyncio.CancelledError:
+            await stop(process)
+            raise
+    return None
+
+
 async def run() -> None:
     logging.basicConfig(level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     program = str(LOCAL) if LOCAL.is_file() else shutil.which("cloudflared")
-    process = job = None
+    tunnel = await open_tunnel(program) if program else None
+    if not tunnel:
+        logger.error("The bot works without the app: %s", "Cloudflare gave no address" if program else "cloudflared is not found")
+        await main()
+        return
+    process, url = tunnel
+    job = asyncio.create_task(drain(process))
+    os.environ["WEBAPP_URL"] = url
+    logger.info("Mini app: %s", url)
     try:
-        if program:
-            process = await asyncio.create_subprocess_exec(
-                program, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://127.0.0.1:8000",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-            try:
-                url = await asyncio.wait_for(public_url(process), WAIT)
-                job = asyncio.create_task(drain(process))
-                os.environ["WEBAPP_URL"] = url
-                logger.info("Mini app: %s", url)
-            except (TimeoutError, RuntimeError) as error:
-                logger.error("No tunnel, the bot works without the app: %s", type(error).__name__)
-        else:
-            logger.error("cloudflared is not found, the bot works without the app")
         await main()
     finally:
-        if process and process.returncode is None:
-            process.terminate()
-            await process.wait()
-        if job:
-            job.cancel()
+        await stop(process)
+        job.cancel()
 
 
 if __name__ == "__main__":

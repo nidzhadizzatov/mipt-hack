@@ -12,7 +12,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.methods import AnswerCallbackQuery
 from aiogram.types import CallbackQuery, ErrorEvent, Message
 
-from bot import expert, staff, student, texts, ui
+from bot import expert, offers, staff, student, texts, ui
 from bot.api import ApiClient
 from bot.delivery import Publisher
 from bot.handoff import Handoff
@@ -97,6 +97,6 @@ def build_dispatcher(bot: Bot, api: ApiClient, store: Store, staff_chat_id: int 
     dp.callback_query.outer_middleware(Presses())
     leftovers = Router(name="leftovers")  # кнопки, которых в этой версии бота уже нет
     leftovers.callback_query.register(old_button)
-    dp.include_routers(staff.router, staff.public, student.menu, expert.router, student.dialogs, leftovers)
+    dp.include_routers(staff.router, staff.public, student.menu, offers.router, expert.router, student.dialogs, leftovers)
     dp.errors.register(on_error)
     return dp

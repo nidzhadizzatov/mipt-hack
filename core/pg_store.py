@@ -7,9 +7,10 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import asyncpg
 
 from core.models import PostAnalysis
+from core.offers import Offer, OfferDraft
 from core.reminders import User
 from core.security import Vault
-from core.store import DRAFT_DAYS, EXPERT, GAP_DAYS, USER, ChannelPost, Expert, Queued, StaffAnswer, StoredPost
+from core.store import DRAFT_DAYS, EXPERT, GAP_DAYS, OFFER_COLUMNS, USER, ChannelPost, Expert, Queued, StaffAnswer, StoredPost
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, data TEXT NOT NULL);
@@ -25,6 +26,9 @@ CREATE TABLE IF NOT EXISTS answers (
     approved BOOLEAN NOT NULL DEFAULT FALSE);
 CREATE TABLE IF NOT EXISTS channel_posts (id BIGINT PRIMARY KEY, date DATE NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS gaps (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, question TEXT NOT NULL, date DATE NOT NULL);
+CREATE TABLE IF NOT EXISTS offers (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, data TEXT NOT NULL, date DATE NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0, interested INTEGER NOT NULL DEFAULT 0);
 """
 SCHEMA_LOCK = 20261226  # бот и API создают таблицы при запуске, вместе они бы столкнулись
 
@@ -124,3 +128,24 @@ class PostgresStore:
 
     async def list_gaps(self, limit: int) -> list[str]:
         return [row[0] for row in await self._db.fetch("SELECT question FROM gaps ORDER BY id DESC LIMIT $1", limit)]
+
+    async def add_offer(self, data: OfferDraft, date: dt.date) -> Offer:
+        offer_id = await self._db.fetchval("INSERT INTO offers (data, date) VALUES ($1, $2) RETURNING id", data.model_dump_json(), date)
+        return Offer(offer_id, data, date)
+
+    async def get_offer(self, offer_id: int) -> Offer | None:
+        row = await self._db.fetchrow(f"SELECT {OFFER_COLUMNS} FROM offers WHERE id = $1", offer_id)
+        return self._offer(row) if row else None
+
+    async def list_offers(self, limit: int) -> list[Offer]:
+        return [self._offer(row) for row in await self._db.fetch(f"SELECT {OFFER_COLUMNS} FROM offers ORDER BY id DESC LIMIT $1", limit)]
+
+    @staticmethod
+    def _offer(row: asyncpg.Record) -> Offer:
+        return Offer(row["id"], OfferDraft.model_validate_json(row["data"]), row["date"], row["sent"], row["interested"])
+
+    async def count_offer(self, offer_id: int, *, sent: int = 0, interested: int = 0) -> None:
+        await self._db.execute("UPDATE offers SET sent = sent + $2, interested = interested + $3 WHERE id = $1", offer_id, sent, interested)
+
+    async def delete_offer(self, offer_id: int) -> None:
+        await self._db.execute("DELETE FROM offers WHERE id = $1", offer_id)

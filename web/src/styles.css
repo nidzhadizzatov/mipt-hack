@@ -293,6 +293,7 @@ svg { flex-shrink: 0; }
 .office-login form { display: flex; gap: 10px; margin-top: 24px; }
 .office-login input { flex: 1; min-width: 0; height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .office-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.office-title .button-ghost { flex-shrink: 0; margin-right: -12px; padding-inline: 12px; }
 .office > .office-title { padding: 40px 0 24px; }
 .office-block { margin-bottom: 24px; padding: 28px; border: 1px solid var(--line); border-radius: var(--radius); }
 .office-block h2 { font-size: 28px; }
@@ -326,6 +327,22 @@ svg { flex-shrink: 0; }
 .office-gaps { margin-top: 28px; }
 .office-gaps li { padding: 10px 0; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
 
+.offer-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 20px; }
+.offer-form label { display: grid; align-content: start; gap: 6px; font-size: 14px; font-weight: 500; }
+.offer-form :is(input, select, textarea) { width: 100%; min-height: 48px; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: #fff; font-size: 16px; font-weight: 400; }
+.offer-form textarea { resize: vertical; field-sizing: content; min-height: 132px; }
+.offer-send { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; color: var(--muted); }
+.offer-confirm { display: flex; flex-wrap: wrap; gap: 8px; }
+.offer-preview { display: grid; gap: 14px; max-width: 560px; margin: 20px 0; padding: 20px; border-radius: 16px; background: var(--blue-faint); font-size: 15px; overflow-wrap: anywhere; }
+.offer-preview small { color: var(--muted); }
+.offer-preview h3 { margin-bottom: -10px; font-size: 20px; }
+.offer-preview span { display: block; }
+.offer-preview ul { margin: 4px 0 0; padding-left: 20px; }
+.offer-list { margin: 24px 0 0; padding: 0; list-style: none; font-size: 15px; }
+.offer-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.offer-list li > span:last-child { flex-shrink: 0; font-size: 14px; }
+.offer-list small, .reminder-offers small { display: block; font-size: 13px; color: var(--muted); }
+
 /* Reminders and Telegram */
 .reminders { max-width: 640px; padding: 24px 0 40px; }
 .reminders h1 { font-size: 32px; }
@@ -336,6 +353,7 @@ svg { flex-shrink: 0; }
 .reminder-frequency { display: grid; gap: 8px; }
 .reminder-topics .selected, .reminder-frequency .selected { border-color: var(--blue); background: var(--blue); color: #fff; }
 .reminder-similar { display: flex; align-items: center; gap: 12px; margin-top: 20px; min-height: 44px; cursor: pointer; }
+.reminder-offers { align-items: flex-start; margin-top: 0; }
 .reminder-similar input { flex-shrink: 0; width: 22px; height: 22px; accent-color: var(--blue); }
 .reminder-waiting { margin: 0; padding: 0; list-style: none; }
 .reminder-waiting li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; border-top: 1px solid var(--line-soft); }
@@ -391,6 +409,8 @@ svg { flex-shrink: 0; }
   .telegram-section { gap: 32px; padding: 32px; }
   .application-list, .office-grid { grid-template-columns: minmax(0, 1fr); }
   .office-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .offer-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .offer-form label:has(textarea), .offer-form label:nth-of-type(9) { grid-column: 1 / -1; }
   .footer-top { flex-direction: column; align-items: flex-start; }
 }
 
@@ -422,6 +442,10 @@ svg { flex-shrink: 0; }
   .chat-panel { height: max(500px, calc(100dvh - 160px)); }
   .chat-messages { padding: 18px 14px; }
   .office-block { padding: 20px 16px; }
+  .office-block h2 { font-size: 24px; }
+  .offer-form { grid-template-columns: minmax(0, 1fr); }
+  .offer-confirm, .offer-confirm .button { width: 100%; }
+  .offer-confirm { flex-direction: column-reverse; }
   .office-actions .button { width: 100%; }
   .office-login { margin: 40px auto 72px; }
   .chat-composer { margin-inline: 12px; }
@@ -440,17 +464,19 @@ svg { flex-shrink: 0; }
   .wizard-result > img { flex-basis: 76px; width: 76px; min-height: 96px; }
   .dialog-wide .dialog-panel { display: block; padding: 12px; }
   .program-detail-image { height: 190px; }
+  :is(.program-image, .program-detail-image) img { object-position: center 40%; }
+  :is(.program-image, .program-detail-image) img[src*='grants'] { object-position: center 14%; }
   .program-detail-copy h2 { padding-right: 0; }
   .program-detail-copy { padding: 18px 8px 8px; }
   .footer { padding: 26px 20px; }
-  .footer { background-size: 170px; background-position: right -30px top; }
+  .footer { background-image: none; }
   .footer-logos { gap: 18px; }
   .footer-logos img { height: 36px; }
   .footer-logos img + img { height: 28px; }
 }
 
 @media (max-width: 350px) {
-  .chat-topbar small { display: none; }
+  .chat-topbar small, .telegram-preview-header small { display: none; }
   .program-detail-copy h2 { font-size: 23px; }
   .wizard-result strong { font-size: 16px; }
   .topic-options { grid-template-columns: minmax(0, 1fr); }

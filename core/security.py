@@ -3,12 +3,14 @@
 import hashlib
 import hmac
 import logging
+import re
 import time
 from collections import deque
 
 from cryptography.fernet import Fernet, InvalidToken
 
 logger = logging.getLogger(__name__)
+APP_TOKEN_LIFE = 30 * 24 * 3600  # клавиатура живёт в чате долго, а даёт доступ только к своим напоминаниям
 INTERNAL_HEADER, OFFICE_HEADER, TELEGRAM_HEADER = "X-Internal-Key", "X-Office-Code", "X-Telegram-Init-Data"
 
 
@@ -20,6 +22,19 @@ def internal_key(bot_token: str) -> str:
 def office_code(key: str) -> str:
     """Код для раздела Офиса на сайте. Сотрудник получает его командой /office в служебном чате."""
     return hmac.new(key.encode(), b"osp-office", hashlib.sha256).hexdigest()[:12] if key else ""
+
+
+def app_token(key: str, user_id: int, now: float | None = None) -> str:
+    """Подпись для кнопки меню: при запуске с неё Telegram не говорит сайту, кто открыл приложение."""
+    body = f"k.{user_id}.{int(time.time() if now is None else now)}"
+    return f"{body}.{hmac.new(key.encode(), f'osp-app:{body}'.encode(), hashlib.sha256).hexdigest()}" if key else ""
+
+
+def app_token_user(key: str, token: str, now: float | None = None) -> int | None:
+    match = re.fullmatch(r"k\.(\d{1,20})\.(\d{1,12})\.[0-9a-f]{64}", token)
+    if not match or not same_key(token, app_token(key, int(match[1]), int(match[2]))):
+        return None
+    return int(match[1]) if (time.time() if now is None else now) - int(match[2]) < APP_TOKEN_LIFE else None
 
 
 def same_key(given: str | None, expected: str) -> bool:

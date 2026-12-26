@@ -23,6 +23,8 @@ class User:
     liked: set[int] = field(default_factory=set)      # id постов с ответом «Интересно»
     disliked: set[int] = field(default_factory=set)   # id постов с ответом «Не интересно»
     similar: bool = False                             # присылать похожее и по другим темам
+    offers: bool = False                              # присылать задачи и вакансии компаний
+    answered: set[int] = field(default_factory=set)   # id предложений, на которые ответил «Интересно»
 
     @property
     def subscribed(self) -> bool:

@@ -136,7 +136,7 @@ def _top(values: Iterable[str], labels: Mapping[str, str]) -> list[Count]:
     return [Count(label=labels[key], count=n) for key, n in Counter(v for v in values if v in labels).most_common()]
 
 
-STAGES = {"exploring": "Пока нет идеи", "idea": "Есть идея", "prototype": "Команда и прототип", "customers": "Есть клиенты"}
+STAGES = {"exploring": "Ищу идею", "idea": "Есть идея", "prototype": "Есть прототип", "customers": "Есть клиенты"}
 
 
 async def stats(store: Store, programs: Iterable[Program]) -> Stats:

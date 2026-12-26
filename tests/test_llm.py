@@ -110,8 +110,9 @@ def test_busy_model_is_replaced_by_an_excerpt(qwen):
     assert reply["text"].startswith(navigator.EXCERPT_NOTE) and "Участие бесплатное" in reply["text"]
     assert reply["sources"][0]["url"] == "https://inc.mipt.ru/fi11"
     assert "1 000 000" in ask("Сколько денег дают в Студенческом стартапе?").json()["text"]
-    for question in ("Какая погода будет завтра?", "Привет", "Дадут ли мне общежитие?"):
+    for question in ("Какая погода будет завтра?", "Дадут ли мне общежитие?"):
         assert ask(question).status_code == 503
+    assert ask("Привет").json()["needs_handoff"] is False  # на приветствие модель не нужна
     qwen.replies = [draft()]  # лимит вернулся: выдержка не застряла в памяти
     assert app.post("/api/chat", json={"question": "Участие в акселераторе платное?"}).json()["text"] == draft()["text"]
 

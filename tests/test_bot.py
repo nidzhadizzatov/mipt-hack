@@ -280,3 +280,40 @@ def test_expert_for_the_request_comes_first(harness):
         await h.tap("review:idea")
         assert "<b>Рынок</b>" in texts_of(await h.say("Идея"))[-1]
     asyncio.run(run())
+
+
+def test_company_offer_reaches_only_those_who_agreed(harness):
+    """Контакт уходит Офису только после «Интересно», повторное нажатие не считается."""
+    async def run():
+        from bot.offers import broadcast
+        from core.offers import OfferDraft, wants
+        h = harness()
+        for user in (1, 2):
+            await h.tap("sub:ai", user=user)
+        await h.tap("offers:toggle")
+        offer = await h.store.add_offer(OfferDraft(
+            company="Завод <1>", title="ML-инженер", kind="job", topic="ai", students="3–4 курс, технические направления", work_format="hybrid",
+            schedule="20 часов в неделю", duties="- Обучать модели\n• Проверять качество", skills="Python и основы ML"), NOW.date())
+        users = [u for u in await h.store.list_users() if wants(u, "ai")]
+        assert [u.id for u in users] == [1] and not wants(users[0], "biotech")
+        assert await broadcast(h.bot, offer, users) == 1 and "&lt;1&gt;" in h.tg.calls[-1].text and "• Обучать модели\n• Проверять" in h.tg.calls[-1].text
+
+        assert STAFF not in [getattr(c, "chat_id", None) for c in await h.tap("deal:no:1")]
+        to_staff = next(c for c in await h.tap("deal:yes:1") if getattr(c, "chat_id", None) == STAFF)
+        assert "tg://user?id=1" in to_staff.text
+        assert STAFF not in [getattr(c, "chat_id", None) for c in await h.tap("deal:yes:1")]
+        assert (await h.store.get_offer(1)).interested == 1
+        assert (await h.say("Созвонимся", user=9, chat=STAFF, reply_to_message=bot_message(to_staff.text)))[0].chat_id == 1
+        await h.tap("deal:off:1")
+        assert not (await h.store.get_user(1)).offers
+    asyncio.run(run())
+
+
+def test_thanks_is_not_a_question(harness):
+    async def run():
+        h = harness()
+        for text in ("Спасибо!", "привет", "👍"):
+            calls = await h.say(text)
+            assert [c.chat_id for c in calls] == [1]  # сотруднику не пересылаем
+        assert not await h.store.list_gaps(10)
+    asyncio.run(run())

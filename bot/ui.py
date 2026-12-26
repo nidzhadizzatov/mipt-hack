@@ -11,13 +11,14 @@ from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, Inli
 
 from bot import texts
 from core.models import Profile, Program
+from core.office import STAGES
 from core.reminders import User
+from core.security import app_token, internal_key
 from core.taxonomy import INDUSTRIES, TOPICS
 
 IMAGES = Path(__file__).parent / "images"
 _uploaded: dict[str, str] = {}  # file_id: картинку загружаем в Telegram один раз
 
-STAGES = {"exploring": "Пока нет идеи", "idea": "Есть идея", "prototype": "Команда и прототип", "customers": "Есть клиенты"}
 SPHERES = {key: TOPICS[key] for key in INDUSTRIES} | {"other": "Другое"}
 
 
@@ -27,11 +28,14 @@ def app_url() -> str:
     return url if url.startswith("https://") else ""
 
 
-def menu() -> ReplyKeyboardMarkup:
-    """Кнопка приложения присылает сообщение со ссылкой: если открыть его прямо отсюда, Telegram не скажет сайту, кто пришёл."""
-    first = [texts.BTN_APP] if app_url() else [texts.BTN_MATCH, texts.BTN_REMINDERS]
+def menu(user_id: int) -> ReplyKeyboardMarkup:
+    """Кнопка сразу открывает приложение. Telegram при этом не говорит сайту, кто пришёл, поэтому в адресе личная подпись."""
+    first = [KeyboardButton(text=texts.BTN_MATCH), KeyboardButton(text=texts.BTN_REMINDERS)]
+    if app_url():
+        token = app_token(internal_key(os.getenv("BOT_TOKEN", "").strip()), user_id)
+        first = [KeyboardButton(text=texts.BTN_APP, web_app=WebAppInfo(url=f"{app_url()}/?k={token}"))]
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=text) for text in row] for row in (first, [texts.BTN_ASK, texts.BTN_REVIEW], [texts.BTN_HUMAN])],
+        keyboard=[first, [KeyboardButton(text=texts.BTN_ASK), KeyboardButton(text=texts.BTN_REVIEW)], [KeyboardButton(text=texts.BTN_HUMAN)]],
         resize_keyboard=True, input_field_placeholder="Ваш вопрос")
 
 
@@ -92,10 +96,11 @@ def reminders_view(user: User, programs: Mapping[str, Program]) -> tuple[str, In
     keyboard = [[button(texts.REMINDERS_TOPICS.format(count=len(user.topics) or "не выбраны"), "topics")]]
     keyboard += [[button(f"✓ {label}" if user.frequency == key else label, f"freq:{key}")] for key, label in texts.FREQUENCIES.items()]
     keyboard.append([button(("✓ " if user.similar else "") + texts.SIMILAR_OPTION, "similar:toggle")])
+    keyboard.append([button(("✓ " if user.offers else "") + texts.OFFERS_OPTION, "offers:toggle")])
     keyboard += [[button(f"Не ждать: {p.short_title}", f"unwait:{p.id}")] for p in waiting]
     if user.liked or user.disliked:
         keyboard.append([button(texts.FORGET, "forget:all")])
-    if user.topics or user.frequency or waiting:
+    if user.topics or user.frequency or user.offers or waiting:
         keyboard.append([button(texts.REMINDERS_STOP, "stop:view")])
     return text, rows(*keyboard)
 

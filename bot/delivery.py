@@ -84,6 +84,22 @@ def post_summary(title: str, post: StoredPost, plan: DeliveryPlan) -> str:
     return "\n".join(lines)
 
 
+async def send(bot: Bot, user_id: int, text: str, markup: InlineKeyboardMarkup) -> bool:
+    """False — получатель недоступен. Временный сбой пробрасываем выше."""
+    for attempt in range(2):
+        try:
+            await bot.send_message(user_id, text, reply_markup=markup)
+            await asyncio.sleep(0.04)  # лимит Telegram — около 30 сообщений в секунду
+            return True
+        except TelegramRetryAfter as error:
+            if attempt:
+                raise
+            await asyncio.sleep(error.retry_after)
+        except (TelegramForbiddenError, TelegramBadRequest):
+            return False
+    return False
+
+
 class Publisher:
     def __init__(self, bot: Bot, store: Store, model: TextSimilarity | None = None) -> None:
         self.bot, self.store = bot, store
@@ -102,21 +118,6 @@ class Publisher:
         today = (now or dt.datetime.now(MOSCOW)).astimezone(MOSCOW).date()
         return plan_delivery(post.analysis, users, similarity, today=today, manual=manual)
 
-    async def _send(self, user_id: int, text: str, markup: InlineKeyboardMarkup) -> bool:
-        """False — получатель недоступен. Временный сбой пробрасываем выше."""
-        for attempt in range(2):
-            try:
-                await self.bot.send_message(user_id, text, reply_markup=markup)
-                await asyncio.sleep(0.04)  # лимит Telegram — около 30 сообщений в секунду
-                return True
-            except TelegramRetryAfter as error:
-                if attempt:
-                    raise
-                await asyncio.sleep(error.retry_after)
-            except (TelegramForbiddenError, TelegramBadRequest):
-                return False
-        return False
-
     async def _send_post(self, delivery: Delivery, post: StoredPost) -> bool:
         text = f"{texts.NOTIFY[delivery.reason]}\n\n{escape(post.text)}"
         if delivery.similar_to is not None:
@@ -124,7 +125,7 @@ class Publisher:
             if origin:
                 text += f"\n\n<i>{escape(texts.SIMILAR_TO.format(title=headline(origin.text)))}</i>"
         user = await self.store.get_user(delivery.user_id)
-        return await self._send(delivery.user_id, text, feedback_keyboard([post], user))
+        return await send(self.bot, delivery.user_id, text, feedback_keyboard([post], user))
 
     async def deliver(self, post: StoredPost, plan: DeliveryPlan, *, test: bool = False, now: dt.datetime | None = None) -> int:
         """Возвращает число недоставленных. Тестовый пост не попадает в расписание и не закрывает лист ожидания."""
@@ -182,7 +183,7 @@ class Publisher:
                 digest.append((match, post))
             elif deadline := next_deadline(post.analysis, now.astimezone(MOSCOW).date()):
                 text = f"{texts.NOTIFY_DEADLINE.format(date=f'{deadline:%d.%m}')}\n\n{escape(post.text)}"
-                await self._send(user.id, text, feedback_keyboard([post], user))
+                await send(self.bot, user.id, text, feedback_keyboard([post], user))
                 await self.store.dequeue(item)  # сбой на дайджесте не должен повторить это сообщение
         if not digest:
             return
@@ -191,7 +192,7 @@ class Publisher:
         best = [post for _, post in digest[:DIGEST_SIZE]]
         blocks = [f"<b>{i}. {escape(headline(p.text))}</b>\n{escape(snippet(p.text.strip()[len(p.text.strip().splitlines()[0]):].strip()))}".strip()
                   for i, p in enumerate(best, 1)]
-        await self._send(user.id, "\n\n".join([texts.NOTIFY_DIGEST, *blocks]), feedback_keyboard(best, user))
+        await send(self.bot, user.id, "\n\n".join([texts.NOTIFY_DIGEST, *blocks]), feedback_keyboard(best, user))
 
     async def run(self) -> None:
         while True:
