@@ -16,9 +16,10 @@ SITE = "https://inc.mipt.ru/"
 ANSWERS = 2
 POSTS = 4
 FULL_POSTS = 2  # самые близкие к вопросу даём почти целиком, от остальных — начало
-POST_CHARS, EXTRA_CHARS = 1800, 1000
+POST_CHARS, EXTRA_CHARS = 1300, 700
 CUT = " […текст обрезан]"  # без пометки модель дописывает оборванный список сама
 FRESH_DAYS = 90
+BEFORE_WEIGHT = 0.5
 OLD_WEIGHT = 0.7  # старый пост весит на 30% меньше свежего
 
 
@@ -64,10 +65,11 @@ class Knowledge:
         self._search = Search(d.words or d.text for d in self._dated)
         self._catalog = Search(d.text for d in self.programs)
 
-    def search(self, question: str, today: dt.date) -> list[Document]:
+    def search(self, question: str, today: dt.date, before: str = "") -> list[Document]:
         """Программ всего семь, их даём все. Остальное выбираем по близости к вопросу, свежему — преимущество."""
         found = []
-        for score, document in zip(self._search.scores(question), self._dated):
+        for own, earlier, document in zip(self._search.scores(question), self._search.scores(before), self._dated):
+            score = own + earlier * BEFORE_WEIGHT  # прошлый вопрос подсказывает, о чём речь, но не перебивает новый
             if score:
                 freshness = max(0.0, 1 - (today - document.date).days / FRESH_DAYS)
                 found.append((score * (OLD_WEIGHT + (1 - OLD_WEIGHT) * freshness), document))
@@ -77,12 +79,12 @@ class Knowledge:
         return [*self.programs, *answers, *posts]
 
     def excerpt(self, question: str) -> Document | None:
-        """Самый близкий материал, если в нём есть хотя бы половина слов вопроса. Нужен, когда модель недоступна.
+        """Самый близкий материал, если в нём есть две трети слов вопроса. Нужен, когда модель недоступна.
 
         Сначала каталог. Посту нужны два общих слова: по одному совпадение бывает случайным."""
         for search, documents, least in ((self._catalog, self.programs, 1), (self._search, self._dated, 2)):
             matched, total = search.matched(question)
-            found = [(score, d) for score, count, d in zip(search.scores(question), matched, documents) if count >= max(least, total / 2)]
+            found = [(score, d) for score, count, d in zip(search.scores(question), matched, documents) if count >= max(least, total * 2 / 3)]
             if found:
                 return max(found, key=lambda pair: pair[0])[1]
         return None

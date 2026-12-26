@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUp, Bell, Bookmark, Check, LayoutGrid, LoaderCircle, Menu, MessageCircle, Sparkles, Search, X } from 'lucide-react';
 import { api } from './api';
 import Office from './Office';
@@ -109,9 +109,11 @@ function useChat(profile: Profile | null) {
     const value = text.trim();
     if (!value || sending.current) return;
     sending.current = true;
+    // Прошлые вопросы с ответами: без них «а в пицца-питче?» не понять.
+    const history = messages.flatMap((m, i) => m.role === 'user' ? [{ question: m.text.slice(0, 300), answer: messages[i + 1]?.answer && !messages[i + 1].answer!.needs_handoff ? messages[i + 1].text.slice(0, 500) : '' }] : []).slice(-3);
     setQuestion(''); setBusy(true); add({ role: 'user', text: value });
     try {
-      const answer = await api.answer(value, profile);
+      const answer = await api.answer(value, profile, history);
       add({ role: 'assistant', text: answer.text, answer });
     } catch (e) { add({ role: 'assistant', text: (e as Error).message, error: true }); }
     finally { sending.current = false; setBusy(false); }
@@ -145,7 +147,7 @@ function Assistant({ chat, profile, onProfile, onContact, onProgram, config }: {
         {busy && <div className="typing-indicator" role="status"><LoaderCircle size={16} className="spin" /> Ищу в материалах ОСП…</div>}
       </div>
       <form className="chat-composer" onSubmit={onSubmit}><label className="sr-only" htmlFor="chat-question">Ваш вопрос ассистенту</label><textarea id="chat-question" value={question} onChange={e => setQuestion(e.target.value)} placeholder="Спросите о программах и возможностях…" maxLength={2000} rows={2} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(question); } }} /><button className="send-button" type="submit" disabled={!question.trim() || busy} aria-label="Отправить вопрос">{busy ? <LoaderCircle size={20} className="spin" /> : <ArrowUp size={21} />}</button></form>
-      <div className="chat-footnote"><span>{!config ? 'Проверяйте условия по ссылке и не пишите секретное.' : config.mode === 'live' ? `Отвечает ИИ Qwen${config.ai_service ? ` через ${config.ai_service}` : ''}. Сверяйте условия, не пишите секретное.` : 'Демо: ответы из сохранённого каталога. Не вводите конфиденциальные данные.'}</span>{inTelegram ? <button onClick={onContact}>Спросить сотрудника</button> : <button onClick={onProgram}>Открыть каталог</button>}</div>
+      <div className="chat-footnote"><span>{!config ? 'Проверяйте условия по ссылке и не пишите секретное.' : config.mode === 'live' ? `Отвечает ИИ${config.ai_service ? ` через ${config.ai_service}` : ''}. Сверяйте условия, не пишите секретное.` : 'Демо: ответы из сохранённого каталога. Не вводите конфиденциальные данные.'}</span>{inTelegram ? <button onClick={onContact}>Спросить сотрудника</button> : <button onClick={onProgram}>Открыть каталог</button>}</div>
     </div>
   </section>;
 }
@@ -182,8 +184,8 @@ export default function App() {
     const onHash = () => {
       setMobileMenu(false);
       if (location.hash === '#assistant') setView('assistant');
-      else if (location.hash === '#office') { setView('office'); window.scrollTo({ top: 0, behavior: 'instant' }); }
-      else if (inTelegram && location.hash === '#reminders') { setView('reminders'); window.scrollTo({ top: 0, behavior: 'instant' }); }
+      else if (location.hash === '#office') setView('office');
+      else if (inTelegram && location.hash === '#reminders') setView('reminders');
       else if (['', '#programs', '#how-it-works'].includes(location.hash)) setView('programs');  // #main — ссылка внутри текущей страницы
     };
     addEventListener('hashchange', onHash);
@@ -203,8 +205,12 @@ export default function App() {
     if (row && tab) row.scrollTo({ left: tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2, behavior: 'smooth' });
   }, [category]);
 
-  useEffect(() => {  // раздела ещё не было на странице, когда браузер переходил по ссылке
-    if (view === 'programs' && !loading && location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  const shownView = useRef(view);
+  useLayoutEffect(() => {  // новый раздел сразу открывается с нужного места, без проезда через всю страницу
+    const target = view === 'programs' && location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+    if (target) target.scrollIntoView({ behavior: 'instant' });
+    else if (shownView.current !== view) window.scrollTo({ top: 0, behavior: 'instant' });
+    shownView.current = view;
   }, [view, loading]);
   const chat = useChat(profile);
 
@@ -222,8 +228,8 @@ export default function App() {
       .catch(e => api.me().then(setMe, () => undefined).finally(() => setMeError(`Не сохранилось. ${(e as Error).message}`)));
   };
 
-  const openAssistant = () => { location.hash = 'assistant'; setView('assistant'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-  const openCatalog = () => { location.hash = 'programs'; setView('programs'); requestAnimationFrame(() => document.getElementById('programs')?.scrollIntoView({ behavior: 'smooth' })); };
+  const openAssistant = () => { location.hash = 'assistant'; setView('assistant'); if (view === 'assistant') window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const openCatalog = () => { location.hash = 'programs'; setView('programs'); if (view === 'programs') requestAnimationFrame(() => document.getElementById('programs')?.scrollIntoView({ behavior: 'smooth' })); };
   const toggleSave = (id: string) => setSaved(previous => { const next = previous.includes(id) ? previous.filter(s => s !== id) : [...previous, id]; saveLocal('osp-saved', next); return next; });
   const setUserProfile = (p: Profile, m: Match[]) => { setProfile(p); if (inTelegram) changeMe({ profile: p }); setMatches(m); try { sessionStorage.setItem('osp-profile', JSON.stringify(p)); } catch { /* Optional. */ } };
   const recommendedIds = matches.map(m => m.program_id);
@@ -235,14 +241,14 @@ export default function App() {
     <a className="skip-link" href="#main">Перейти к содержимому</a>
     <div className={`hero-shell ${view !== 'programs' ? 'compact-shell' : ''}`}>
       <header className="header"><a className="brand" href="#" aria-label="Навигатор ОСП МФТИ — главная"><img src="/brand/osp-logo.svg" width="229" height="58" alt="Офис студенческого предпринимательства МФТИ" /></a>
-        <nav className={mobileMenu ? 'nav mobile-open' : 'nav'} aria-label="Основная навигация" onClick={() => setMobileMenu(false)}><a href="#programs" className={view === 'programs' ? 'active' : ''} onClick={() => setView('programs')}>Программы</a><a href="#assistant" className={view === 'assistant' ? 'active' : ''} onClick={openAssistant}>Задать вопрос</a><a href="#how-it-works" onClick={() => setView('programs')}>Как это работает</a></nav>
+        <nav className={mobileMenu ? 'nav mobile-open' : 'nav'} aria-label="Основная навигация" onClick={() => setMobileMenu(false)}><a href="#programs" className={view === 'programs' ? 'active' : ''}>Программы</a><a href="#assistant" className={view === 'assistant' ? 'active' : ''} onClick={openAssistant}>Задать вопрос</a><a href="#how-it-works">Как это работает</a></nav>
         <div className="header-actions">{telegramButton('header-telegram', 'Telegram-бот')}<button className="button button-primary header-ask" onClick={() => setWizardOpen(true)}>Подобрать программу</button><button className="icon-button mobile-toggle" onClick={() => setMobileMenu(!mobileMenu)} aria-label={mobileMenu ? 'Закрыть меню' : 'Открыть меню'} aria-expanded={mobileMenu}>{mobileMenu ? <X size={23} /> : <Menu size={23} />}</button></div>
       </header>
       {view === 'programs' && <section className="hero" aria-labelledby="hero-title"><div className="hero-copy"><h1 id="hero-title">Программы для&nbsp;студенческих стартапов</h1><p>Акселератор, гранты, питчи и обучение от Офиса студенческого предпринимательства МФТИ. Для студентов любых вузов.</p><div className="hero-actions"><button className="button button-primary" onClick={() => setWizardOpen(true)}>Подобрать программу</button><button className="button button-dark" onClick={openAssistant}>Задать вопрос</button></div></div></section>}
     </div>
 
     <main id="main" tabIndex={-1}>
-      {view === 'assistant' ? <div className="content-container"><div className="assistant-breadcrumb"><a href="#programs" onClick={openCatalog}>Программы</a><span aria-hidden="true">/</span><span>Вопрос</span></div><Assistant chat={chat} profile={profile} onProfile={() => setWizardOpen(true)} onContact={() => setContactOpen(true)} onProgram={openCatalog} config={config} /></div> : view === 'office' ? <div className="content-container"><Office topics={config?.topics ?? {}} /></div> : view === 'reminders' ? <div className="content-container"><Reminders me={me} topics={config?.topics ?? {}} programs={programs} error={meError || (loadError && !config ? loadError : '')} onChange={changeMe} /></div> : <>
+      {view === 'assistant' ? <div className="content-container"><div className="assistant-breadcrumb"><a href="#programs">Программы</a><span aria-hidden="true">/</span><span>Вопрос</span></div><Assistant chat={chat} profile={profile} onProfile={() => setWizardOpen(true)} onContact={() => setContactOpen(true)} onProgram={openCatalog} config={config} /></div> : view === 'office' ? <div className="content-container"><Office topics={config?.topics ?? {}} /></div> : view === 'reminders' ? <div className="content-container"><Reminders me={me} topics={config?.topics ?? {}} programs={programs} error={meError || (loadError && !config ? loadError : '')} onChange={changeMe} /></div> : <>
         <section className="catalog content-container" id="programs" aria-labelledby="catalog-title"><div className="section-heading"><h2 id="catalog-title">Программы</h2></div>
           {profile && <div className="profile-strip"><span>Ваш профиль: <strong>{stages.find(s => s.id === profile.stage)?.label}</strong> · {topics.find(t => t.id === profile.topic)?.label}</span><button onClick={() => setWizardOpen(true)}>Изменить</button></div>}
           <div className="catalog-toolbar"><div className="category-tabs" ref={tabsRef} role="group" aria-label="Категория программы">{categories.map(c => <button key={c} className={category === c ? 'selected' : ''} aria-pressed={category === c} onClick={() => setCategory(c)}>{c}</button>)}</div><label className="catalog-search"><Search size={18} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Найти программу" aria-label="Поиск программ" />{search && <button className="icon-button" onClick={() => setSearch('')} aria-label="Очистить поиск"><X size={15} /></button>}</label></div>
@@ -262,7 +268,7 @@ export default function App() {
     {(!inTelegram || view === 'programs') && <footer className="footer content-container"><div className="footer-top"><div className="footer-logos"><img src="/brand/osp-white.webp" width="754" height="192" alt="Офис студенческого предпринимательства" /><img src="/brand/mipt-white.webp" width="543" height="168" alt="МФТИ" /></div><button className="button button-white" onClick={() => setContactOpen(true)}>Написать в ОСП</button></div><div className="footer-bottom"><span>Долгопрудный, Институтский переулок, 9</span><a href="mailto:inc@mipt.ru">inc@mipt.ru</a><a href="https://inc.mipt.ru/" target="_blank" rel="noreferrer">Сайт ОСП</a><a href="#office">Для сотрудников</a><span className="footer-demo">Прототип · хакатон 2026</span></div></footer>}
 
     {inTelegram && <nav className="app-tabs" aria-label="Разделы">
-      <a href="#programs" className={view === 'programs' ? 'active' : ''} onClick={() => setView('programs')}><LayoutGrid size={22} />Программы</a>
+      <a href="#programs" className={view === 'programs' ? 'active' : ''}><LayoutGrid size={22} />Программы</a>
       <button onClick={() => setWizardOpen(true)}><Sparkles size={22} />Подбор</button>
       <a href="#reminders" className={view === 'reminders' ? 'active' : ''}><Bell size={22} />Напоминания</a>
       <a href="#assistant" className={view === 'assistant' ? 'active' : ''}><MessageCircle size={22} />Вопрос</a>

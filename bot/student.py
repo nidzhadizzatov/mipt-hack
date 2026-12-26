@@ -463,10 +463,12 @@ async def answer_question(message: Message, question: str, state: FSMContext, ap
         await message.answer(texts.TOO_LONG.format(limit=QUESTION_LIMIT))
         return
     user = await store.get_user(message.chat.id)
-    history = (await state.get_data()).get("history", [])
+    data = await state.get_data()
+    history, talk = data.get("history", []), data.get("talk", [])  # только в памяти бота
     await state.update_data(history=[*history, question[:300]][-3:])
     await message.bot.send_chat_action(message.chat.id, "typing")
-    answer = await api.ask(question, user.profile)
+    answer = await api.ask(question, user.profile, talk)
+    await state.update_data(talk=[*talk, (question[:300], "" if answer.needs_handoff else answer.text[:500])][-3:])
     if answer.needs_handoff:
         await store.add_gap(ui.shorten(hide_contacts(question), 200), dt.datetime.now(MOSCOW).date())  # для сводки Офиса, без автора
         sent = await handoff.send(user, question, history)

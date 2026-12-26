@@ -53,8 +53,9 @@ class ApiClient:
     async def recommend(self, profile: Profile) -> RecommendationResponse:
         return RecommendationResponse.model_validate(await self._request("POST", "/recommendations", json=profile.model_dump()))
 
-    async def ask(self, question: str, profile: Profile | None) -> ChatResponse:
-        body = {"question": question, "profile": profile.model_dump() if profile else None}
+    async def ask(self, question: str, profile: Profile | None, talk: list[tuple[str, str]] | None = None) -> ChatResponse:
+        body = {"question": question, "profile": profile.model_dump() if profile else None,
+                "history": [{"question": q, "answer": a} for q, a in talk or []]}
         return ChatResponse.model_validate(await self._request("POST", "/chat", json=body))
 
     async def review_idea(self, text: str) -> ReviewResponse:

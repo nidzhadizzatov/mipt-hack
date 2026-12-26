@@ -31,7 +31,7 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         # Ключ Qwen включает настоящие модули сам. Явно заданное значение важнее.
-        ai = " и ".join(p.name for p in providers())
+        ai = " и ".join(dict.fromkeys(p.name for p in providers()))
         mode = os.getenv("APP_MODE", "").strip() or ("live" if ai else "demo")
         if mode not in {"demo", "live"}:
             raise ValueError("APP_MODE must be demo or live")

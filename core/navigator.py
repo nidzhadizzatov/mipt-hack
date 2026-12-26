@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import inspect
+from collections.abc import Sequence
 from typing import Protocol
 
 from core.catalog import load_programs
@@ -10,8 +11,11 @@ from core.models import Answer, Profile, ProgramMatch
 from core.settings import Settings
 
 
+Talk = Sequence[tuple[str, str]]  # прошлые вопросы и ответы этой переписки, от старых к новым
+
+
 class Navigator(Protocol):
-    async def answer(self, question: str, profile: Profile | None) -> Answer: ...
+    async def answer(self, question: str, profile: Profile | None, talk: Talk = ()) -> Answer: ...
     async def recommend(self, profile: Profile) -> list[ProgramMatch]: ...
 
 
@@ -33,7 +37,7 @@ class DemoNavigator:
         choices.sort(key=lambda p: priority.index(p.id) if p.id in priority else 99)
         return [ProgramMatch(program_id=p.id, reason=p.description) for p in choices[:2]]
 
-    async def answer(self, question: str, profile: Profile | None) -> Answer:
+    async def answer(self, question: str, profile: Profile | None, talk: Talk = ()) -> Answer:
         q = question.lower()
         keys = {
             "fiztekh-idea": ("иде", "акселера", "начать", "бесплат", "другого вуза", "без команд"),
@@ -53,6 +57,7 @@ class ModuleNavigator:
         for name in ("answer", "recommend"):
             if not callable(getattr(self.module, name, None)):
                 raise ValueError(f"{module} must expose {name}()")
+        self._takes_talk = "talk" in inspect.signature(self.module.answer).parameters  # старым модулям переписку не передаём
 
     async def _invoke(self, name: str, *args):
         fn = getattr(self.module, name)
@@ -61,8 +66,8 @@ class ModuleNavigator:
         result = await asyncio.to_thread(fn, *args)
         return await result if inspect.isawaitable(result) else result
 
-    async def answer(self, question: str, profile: Profile | None) -> Answer:
-        result = await self._invoke("answer", question, profile)
+    async def answer(self, question: str, profile: Profile | None, talk: Talk = ()) -> Answer:
+        result = await self._invoke("answer", question, profile, *([talk] if self._takes_talk else []))
         return result if isinstance(result, Answer) else Answer.model_validate(result)
 
     async def recommend(self, profile: Profile) -> list[ProgramMatch]:

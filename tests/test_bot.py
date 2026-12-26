@@ -166,7 +166,7 @@ def test_long_answer_is_split(harness):
         h = harness()
         original = h.api.ask
 
-        async def long_answer(question, profile):
+        async def long_answer(question, profile, talk):
             return (await original("грант", profile)).model_copy(update={"text": "слово <&> " * 1500})
         h.api.ask = long_answer
         calls = [c for c in await h.say("грант") if type(c).__name__ == "SendMessage"]

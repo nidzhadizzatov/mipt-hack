@@ -33,17 +33,29 @@ from core.security import INTERNAL_HEADER, OFFICE_HEADER, TELEGRAM_HEADER, RateL
 from core.settings import Settings
 from core.store import open_store
 from core.taxonomy import TOPICS
+from llm.client import stay_connected
 
 logger = logging.getLogger(__name__)
 MAX_PITCH_BYTES = 20 * 1024 * 1024
 MAX_JSON_BYTES = 64 * 1024
 AI_REQUESTS_PER_MINUTE = 15  # на один адрес: иначе один посетитель съест бесплатный лимит модели
 WRONG_CODES_PER_MINUTE = 10
+TALK_TURNS = 3
 SESSION = dt.timedelta(hours=24)  # столько действует подпись, с которой Telegram открыл приложение
 SITE_REQUESTS_PER_MINUTE = 60  # на весь сайт: адрес посетителя можно подделать
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff",
                     # Внутри себя сайт открывает только веб-версия Telegram: там живёт мини-приложение.
                     "Content-Security-Policy": "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org", "Referrer-Policy": "strict-origin-when-cross-origin"}
+
+
+class Turn(BaseModel):
+    question: str = Field(max_length=2000)
+    answer: str = Field("", max_length=16000)
+
+
+class ChatBody(ChatRequest):
+    """Без прошлых реплик вопрос «а в пицца-питче?» не понять. Приходят от самого чата, сервер их не хранит."""
+    history: list[Turn] = Field(default_factory=list, max_length=TALK_TURNS)
 
 
 class Me(BaseModel):
@@ -72,14 +84,14 @@ logging.getLogger("uvicorn.access").addFilter(hide_query)
 
 @asynccontextmanager
 async def follow_database(app: FastAPI):
-    """Ответы сотрудников и новые посты бот пишет в общую базу, отсюда их берёт навигатор."""
-    job = asyncio.create_task(live.follow(open_store))
+    """Ответы сотрудников и новые посты бот пишет в общую базу, отсюда их берёт навигатор. Заодно держим связь с нейросетью."""
+    jobs = [asyncio.create_task(live.follow(open_store)), asyncio.create_task(stay_connected())]
     try:
         yield
     finally:
-        job.cancel()
-        with suppress(asyncio.CancelledError):
-            await job
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
 
 
 def create_app(settings: Settings | None = None, navigator: Navigator | None = None, services=None) -> FastAPI:
@@ -150,7 +162,7 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
             raise HTTPException(503, "Подбор временно недоступен. Попробуйте ещё раз или откройте каталог.") from None
 
     @app.post("/api/chat", response_model=ChatResponse, dependencies=public_ai)
-    async def chat(request: ChatRequest):
+    async def chat(request: ChatBody):
         question = request.question.strip()
         if not question:
             raise HTTPException(422, "Напишите вопрос")
@@ -158,15 +170,15 @@ def create_app(settings: Settings | None = None, navigator: Navigator | None = N
             return ChatResponse(text=reply, confidence=1, needs_handoff=False, mode=settings.mode)
         try:
             async with asyncio.timeout(30):
-                answer = await navigator.answer(question, request.profile)
+                answer = await navigator.answer(question, request.profile, [(t.question, t.answer) for t in request.history])
             needs_handoff = answer.confidence < settings.handoff_threshold or not answer.sources
             # Unsourced/high-uncertainty drafts must never reach the user as answers.
             if needs_handoff:
-                return ChatResponse(text="В материалах ОСП нет достаточно точного ответа. Задайте вопрос сотруднику — он поможет разобраться.", sources=[], confidence=answer.confidence, needs_handoff=True, mode=settings.mode)
+                return ChatResponse(text="В материалах ОСП об этом ничего нет, а придумывать я не буду. Передайте вопрос сотруднику, он подскажет.", sources=[], confidence=answer.confidence, needs_handoff=True, mode=settings.mode)
             return ChatResponse(**answer.model_dump(), needs_handoff=False, mode=settings.mode)
         except Exception:
             logger.exception("Navigator unavailable")
-            raise HTTPException(503, "Нейросеть сейчас занята. Повторите вопрос через минуту или задайте его сотруднику ОСП.") from None
+            raise HTTPException(503, "Нейросеть сейчас не отвечает. Повторите вопрос через минуту или задайте его сотруднику ОСП.") from None
 
     async def run_module(module: MLModule, name: str, schema, *args, timeout: float):
         try:

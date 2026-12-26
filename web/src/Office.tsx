@@ -70,6 +70,7 @@ export default function Office({ topics }: { topics: Record<string, string> }) {
   useEffect(() => { if (code) void open(code); }, []);  // код уже вводили в этой вкладке
   const onSubmit = (e: FormEvent) => { e.preventDefault(); if (draft.trim() && !busy) void open(draft.trim()); };
 
+  if (!stats && code && !error) return <section className="office-login" aria-busy="true"><h1>Раздел Офиса</h1><p>Загружаю…</p></section>;
   if (!stats) return <section className="office-login"><h1>Раздел Офиса</h1><p>Для сотрудников ОСП: разбор заявок, предложения компаний и сводка по боту. Код пришлёт бот по команде /office в служебном чате.</p>
     <form onSubmit={onSubmit}><label className="sr-only" htmlFor="office-code">Код доступа</label><input id="office-code" type="password" autoComplete="off" placeholder="Код доступа" value={draft} onChange={e => setDraft(e.target.value)} /><button className="button button-primary" disabled={busy || !draft.trim()}>{busy ? 'Проверяю…' : 'Войти'}</button></form>
     {error && <p role="alert" className="form-error">{error}</p>}</section>;

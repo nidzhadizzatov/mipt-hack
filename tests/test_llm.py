@@ -40,8 +40,9 @@ def qwen(monkeypatch):
 
     fake = Fake()
     fake.replies, fake.calls = [], []
-    for name, value in {"LLM_API_KEY": "k1", "CLOUDFLARE_ACCOUNT_ID": "acc", "CLOUDFLARE_API_TOKEN": "k2", "LLM_MODEL": "", "LLM_BASE_URL": "", "CLOUDFLARE_MODEL": ""}.items():
+    for name, value in {"LLM_API_KEY": "k1", "CLOUDFLARE_ACCOUNT_ID": "acc", "CLOUDFLARE_API_TOKEN": "k2", "LLM_MODEL": "", "LLM_BASE_URL": "", "CLOUDFLARE_MODEL": "", "LLM_BACKUP_MODEL": "off"}.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setattr(client, "_resting", {})
     original = client.ask
     monkeypatch.setattr(client, "ask", lambda *a, **kw: original(*a, **kw, transport=httpx.MockTransport(fake.handler)))
     monkeypatch.setattr(navigator, "cache", navigator.Cache())
@@ -73,7 +74,7 @@ def test_answer_has_source_and_is_cached(qwen):
 def test_unproven_answers_go_to_staff(qwen, bad):
     qwen.replies = [bad]
     app = TestClient(create_app(Settings(mode="live")))
-    reply = app.post("/api/chat", json={"question": "Сколько дают?"}).json()
+    reply = app.post("/api/chat", json={"question": "Есть ли у Офиса столовая?"}).json()
     assert reply["needs_handoff"] and "777" not in reply["text"]
 
 
@@ -101,18 +102,60 @@ def test_button_questions_are_answered_without_the_model(qwen):
     assert ready_answer("Что такое пицца-питч и сколько стоит вход?") is None
 
 
+def test_follow_up_question_keeps_the_talk(qwen):
+    qwen.replies = [draft()] * 2
+    app = TestClient(create_app(Settings(mode="live")))
+    ask = lambda history: app.post("/api/chat", json={"question": "а в пицца-питче?", "history": history})  # noqa: E731
+    assert ask([{"question": "Какие вузы могут участвовать?", "answer": "Студенты любых вузов."}]).status_code == 200
+    assert ask([]).status_code == 200 and len(qwen.calls) == 2  # без переписки это другой вопрос, память не путает их
+    first, second = (json.loads(call.content)["messages"][1]["content"] for call in qwen.calls)
+    assert "Студент: Какие вузы могут участвовать?" in first and "Переписка" not in second
+
+
+def test_talk_goes_on_without_any_model(monkeypatch):
+    """Сеть на показе может пропасть: продолжения и опечатки понимаем и сами."""
+    monkeypatch.setattr(client, "providers", lambda: [])
+    talk = []
+    for question, expected in (("с каких вузов можно участвовать", "разных университетов"), ("а в пицца путче", "зрителем"),
+                               ("а это платно?", "не сказано"), ("а когда ближайший?", "17 декабря")):
+        reply = asyncio.run(navigator.answer(question, None, talk))
+        assert expected in reply.text and reply.sources, question
+        talk.append((question, reply.text))
+
+
+def test_free_price_is_not_invented(qwen):
+    qwen.replies = [draft("Пицца-питч бесплатный, приходите.", sources=["program:pizza-pitch"])]
+    assert "не сказано" in asyncio.run(navigator.answer("Пицца-питч платный?", None)).text
+
+
+def test_silence_in_the_materials_is_not_a_no(qwen):
+    for question, text in (("ОСП оплачивает проживание?", "ОСП не оплачивает проживание."), ("Все бесплатно?", "Все программы ОСП бесплатные.")):
+        qwen.replies = [draft(text, sources=["program:fiztekh-idea"])]
+        result = asyncio.run(navigator.answer(question, None))
+        assert result.confidence < 0.6 or text not in result.text, question
+    assert "не сказано" in asyncio.run(navigator.answer("Вы берёте долю в стартапе?", None)).text  # без модели
+
+
+def test_partial_answer_is_shown_without_guesses(qwen):
+    qwen.replies = [draft("Пицца-питч для основателей. Вероятно, можно всем.", kind="partial", sources=["program:pizza-pitch"])]
+    result = asyncio.run(navigator.answer("Кому можно на питч?", None))
+    assert result.text == "Пицца-питч для основателей." and result.confidence >= 0.6
+
+
 def test_busy_model_is_replaced_by_an_excerpt(qwen):
     def ask(question):
         qwen.replies = [httpx.Response(429, headers={"retry-after": "900"}), httpx.Response(500)]
         return app.post("/api/chat", json={"question": question})
     app = TestClient(create_app(Settings(mode="live")))
     reply = ask("Участие в акселераторе платное?").json()
-    assert reply["text"].startswith(navigator.EXCERPT_NOTE) and "Участие бесплатное" in reply["text"]
+    assert "бесплатное" in reply["text"]
+    assert ask("Кто победил в игровом треке?").json()["text"].startswith(navigator.EXCERPT_NOTE)
     assert reply["sources"][0]["url"] == "https://inc.mipt.ru/fi11"
     assert "1 000 000" in ask("Сколько денег дают в Студенческом стартапе?").json()["text"]
     for question in ("Какая погода будет завтра?", "Дадут ли мне общежитие?"):
         assert ask(question).status_code == 503
     assert ask("Привет").json()["needs_handoff"] is False  # на приветствие модель не нужна
+    client._resting.clear()
     qwen.replies = [draft()]  # лимит вернулся: выдержка не застряла в памяти
     assert app.post("/api/chat", json={"question": "Участие в акселераторе платное?"}).json()["text"] == draft()["text"]
 

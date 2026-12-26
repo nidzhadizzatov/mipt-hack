@@ -25,6 +25,9 @@ html { scroll-behavior: smooth; scrollbar-gutter: stable; }
 html:has(dialog[open]) { background: #5a606f; }  /* место полосы прокрутки: в тон затемнению, а не белым */
 body { background: #fff; }
 body { margin: 0; min-width: 320px; }
+/* Короткая страница занимает всё окно, футер всегда внизу. svh: адресная строка телефона не двигает вёрстку. */
+#root { display: flex; flex-direction: column; min-height: 100svh; }
+main { flex: 1 0 auto; }
 h1, h2, h3, p, dl, dd { margin: 0; }
 h1, h2 { font-weight: 400; letter-spacing: -0.025em; line-height: 1.12; text-wrap: balance; }
 h2 { font-size: clamp(28px, 3.6vw, 42px); }
@@ -183,7 +186,7 @@ svg { flex-shrink: 0; }
 @media (hover: hover) { .assistant-suggestions button:hover, .chat-quick-prompts button:hover { color: var(--blue); } }
 .sidebar-contact { margin-top: auto; }
 
-.chat-panel { display: flex; flex-direction: column; height: clamp(540px, calc(100vh - 190px), 780px); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.chat-panel { display: flex; flex-direction: column; height: clamp(540px, calc(100vh - 190px), 780px); min-height: 100%; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .chat-topbar { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line-soft); }
 .chat-topbar strong, .chat-topbar small { display: block; }
 .chat-topbar small { font-size: 13px; color: var(--muted); }
@@ -290,6 +293,7 @@ svg { flex-shrink: 0; }
 .office-login h1, .office-title h1 { font-size: 36px; }
 .office-login p { margin-top: 12px; color: var(--muted); }
 .office-login .form-error { color: #8f1d1d; }
+.office-login .button { min-width: 132px; }
 .office-login form { display: flex; gap: 10px; margin-top: 24px; }
 .office-login input { flex: 1; min-width: 0; height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .office-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -363,6 +367,7 @@ svg { flex-shrink: 0; }
 .in-telegram .hero-shell, .in-telegram .telegram-section, .in-telegram .how-section, .in-telegram .footer-top,
 .in-telegram .footer-bottom > :not([href='#office']), .in-telegram .assistant-breadcrumb, .in-telegram .assistant-sidebar { display: none; }
 .in-telegram body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+.in-telegram #root { min-height: 0; }
 .in-telegram .catalog { padding-top: 20px; }
 .in-telegram .assistant-layout { margin: 12px 0; }
 .in-telegram .chat-panel { height: calc(100dvh - 96px - env(safe-area-inset-bottom)); }
@@ -373,7 +378,7 @@ svg { flex-shrink: 0; }
 .app-tabs .active { color: var(--blue); }
 
 /* Footer */
-.footer { margin-bottom: 24px; padding: 32px 36px; border-radius: 24px; background: var(--footer) url('/brand/rings.svg') right top / 230px no-repeat; color: #fff; }
+.footer { margin-bottom: 24px; padding: 32px 36px; border-radius: 24px; background: var(--footer); color: #fff; }
 .footer-top { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding-bottom: 28px; }
 .footer-logos { display: flex; align-items: center; gap: 28px; }
 .footer-logos img { width: auto; height: 44px; }
@@ -439,7 +444,7 @@ svg { flex-shrink: 0; }
   .navigator-card { display: block; padding: 26px 22px; }
   .navigator-card .button { width: 100%; margin-top: 22px; }
   .telegram-section { margin-block: 64px; padding: 24px 18px; }
-  .chat-panel { height: max(500px, calc(100dvh - 160px)); }
+  .chat-panel { height: max(500px, calc(100svh - 160px)); }
   .chat-messages { padding: 18px 14px; }
   .office-block { padding: 20px 16px; }
   .office-block h2 { font-size: 24px; }
@@ -449,7 +454,7 @@ svg { flex-shrink: 0; }
   .office-actions .button { width: 100%; }
   .office-login { margin: 40px auto 72px; }
   .chat-composer { margin-inline: 12px; }
-  .chat-footnote { gap: 12px; padding-inline: 14px; line-height: 1.4; }
+  .chat-footnote { gap: 12px; min-height: 76px; padding-inline: 14px; line-height: 1.4; }
   .dialog .contact-bot { width: 100%; }
   .dialog-panel { padding: 26px 18px; }
   .dialog h2 { font-size: 26px; }
@@ -469,7 +474,6 @@ svg { flex-shrink: 0; }
   .program-detail-copy h2 { padding-right: 0; }
   .program-detail-copy { padding: 18px 8px 8px; }
   .footer { padding: 26px 20px; }
-  .footer { background-image: none; }
   .footer-logos { gap: 18px; }
   .footer-logos img { height: 36px; }
   .footer-logos img + img { height: 28px; }
